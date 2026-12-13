@@ -1,0 +1,133 @@
+{
+ "Administrator": {
+  "id": "EMP-001",
+  "name": "Tariq Al-Mansoor",
+  "email": "admin@alqaswaa.com",
+  "dept": "Administration",
+  "scope": "all",
+  "modules": {
+   "*": "vcedax"
+  }
+ },
+ "Owner / Management": {
+  "id": "EMP-002",
+  "name": "Faisal Rahman",
+  "email": "owner@alqaswaa.com",
+  "dept": "Management",
+  "scope": "all",
+  "modules": {
+   "Products": "v",
+   "Business Partners": "v",
+   "Pricing Management": "va",
+   "Procurement": "vax",
+   "Inventory": "vx",
+   "Sales Orders": "vax",
+   "Dispatch Tracking": "vx",
+   "Transportation": "vx",
+   "Credit Management": "vax",
+   "Expenses": "vax",
+   "Inventory Reports": "vx",
+   "Sales Reports": "vx",
+   "Retailer Outstanding": "vx",
+   "Dispatch Reports": "vx",
+   "Expense Reports": "vx",
+   "Transport Reports": "vx",
+   "Management Analytics": "vx"
+  }
+ },
+ "Purchase Staff": {
+  "id": "EMP-003",
+  "name": "Bilal Ahmed",
+  "email": "purchase@alqaswaa.com",
+  "dept": "Purchase",
+  "scope": "all",
+  "modules": {
+   "Products": "v",
+   "Brands": "v",
+   "Procurement": "vcex",
+   "Business Partners": "vce"
+  }
+ },
+ "Inventory Staff": {
+  "id": "EMP-004",
+  "name": "Sajid Mahmood",
+  "email": "inventory@alqaswaa.com",
+  "dept": "Warehouse",
+  "scope": "all",
+  "modules": {
+   "Products": "vce",
+   "Categories": "vce",
+   "Units of Measure": "vce",
+   "Brands": "vce",
+   "Inventory": "vcex",
+   "Inventory Reports": "vx"
+  }
+ },
+ "Sales Staff": {
+  "id": "EMP-005",
+  "name": "Zaid Siddiqui",
+  "email": "sales@alqaswaa.com",
+  "dept": "Sales",
+  "scope": "own",
+  "modules": {
+   "Business Partners": "vce",
+   "Pricing Management": "v",
+   "Sales Orders": "vce",
+   "Credit Management": "v",
+   "Sales Reports": "v"
+  }
+ },
+ "Dispatch Manager": {
+  "id": "EMP-006",
+  "name": "Hamza Darwish",
+  "email": "dispatch@alqaswaa.com",
+  "dept": "Dispatch",
+  "scope": "all",
+  "modules": {
+   "Delivery Scheduling": "vce",
+   "Dispatch Planning": "vcea",
+   "Dispatch Tracking": "vce",
+   "Dispatch Reports": "vx",
+   "Mobile Operations": "v"
+  }
+ },
+ "Transport Staff": {
+  "id": "EMP-007",
+  "name": "Nadeem Qureshi",
+  "email": "transport@alqaswaa.com",
+  "dept": "Transport",
+  "scope": "all",
+  "modules": {
+   "Delivery Scheduling": "v",
+   "Transportation": "vcex",
+   "Transport Reports": "vx",
+   "Business Partners": "vce"
+  }
+ },
+ "Driver": {
+  "id": "EMP-008",
+  "name": "Rashid Khan",
+  "email": "driver@alqaswaa.com",
+  "dept": "Delivery",
+  "scope": "assigned",
+  "modules": {
+   "Delivery Scheduling": "v",
+   "Dispatch Tracking": "ve",
+   "Transportation": "v",
+   "Mobile Operations": "v"
+  }
+ },
+ "Reports Viewer": {
+  "id": "EMP-009",
+  "name": "Imran Shaikh",
+  "email": "reports@alqaswaa.com",
+  "dept": "Management",
+  "scope": "all",
+  "modules": {
+   "Inventory Reports": "vx",
+   "Sales Reports": "vx",
+   "Dispatch Reports": "vx",
+   "Transport Reports": "vx"
+  }
+ }
+}

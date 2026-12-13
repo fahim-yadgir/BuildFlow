@@ -1,0 +1,45 @@
+@import url('https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;500;600;700&family=Source+Serif+4:wght@600;700&display=swap');
+body, body *:not(svg):not(svg *) { font-family: 'Source Sans 3', 'Segoe UI', sans-serif !important; }
+body h1, body h2, body h3, body .login-brand b, body .brand b, body .kpi-card strong { font-family: 'Source Serif 4', Georgia, serif !important; letter-spacing: 0; }
+
+.lg { min-height: 100vh; width: 100%; display: grid; grid-template-columns: 1.1fr 1fr; background: var(--color-surface); color: var(--color-text-primary); }
+.lg-art { background: #10233f; color: #fff; padding: 48px; display: flex; flex-direction: column; justify-content: space-between; }
+.lg-art h1 { font-size: clamp(28px, 3.4vw, 46px); line-height: 1.15; max-width: 15em; margin: 0 0 40px; animation: rise .7s both; }
+.lg-route { position: relative; height: 70px; border-bottom: 3px dashed #ffffff55; }
+.lg-truck { position: absolute; bottom: 4px; color: #fbbf24; animation: drive 8s ease-in-out infinite; }
+.lg-ends { display: flex; justify-content: space-between; margin-top: 10px; font-size: 14px; opacity: .8; }
+.lg-status { margin-top: 24px; font-size: 18px; animation: rise .5s both; }
+.lg-panel { display: grid; place-items: center; padding: 28px; }
+.lg-card { width: min(400px, 100%); display: grid; gap: 14px; animation: rise .6s .15s both; }
+.lg-card h2 { margin: 0; font-size: 28px; }
+.lg-card label, .fx-grid label { display: grid; gap: 6px; font-size: 14px; font-weight: 600; text-transform: capitalize; }
+.lg-card input, .fx-grid input, .fx-grid select { height: 44px; padding: 0 12px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); color: var(--color-text-primary); font-size: 15px; transition: border-color .2s, box-shadow .2s; }
+.lg-card input:focus, .fx-grid input:focus, .fx-grid select:focus { outline: 0; border-color: var(--color-primary); box-shadow: 0 0 0 3px #3b82f640; }
+.lg-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.lg-chips button { border: 1px solid var(--color-border); background: transparent; color: inherit; border-radius: 20px; padding: 5px 12px; cursor: pointer; transition: .2s; }
+.lg-chips button.on { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-surface); }
+.lg-error { color: var(--color-danger); margin: 0; animation: shake .4s; }
+.lg-card .primary-btn { height: 46px; justify-content: center; }
+
+.modal-backdrop.fx { justify-content: flex-end; align-items: stretch; padding: 0; animation: fade .2s; }
+.fx-drawer { width: min(520px, 100%); background: var(--color-surface); color: var(--color-text-primary); display: flex; flex-direction: column; animation: slide .35s cubic-bezier(.2,.8,.2,1); }
+.fx-head { background: #10233f; color: #fff; padding: 22px 24px; display: flex; justify-content: space-between; }
+.fx-head h2 { margin: 0; } .fx-head p { margin: 4px 0 0; opacity: .8; } .fx-head button { background: none; border: 0; color: #fff; cursor: pointer; }
+.fx-bar { height: 4px; background: var(--color-success); transition: width .3s; }
+.fx-grid { flex: 1; overflow: auto; padding: 24px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-content: start; }
+.fx-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 16px 24px; border-top: 1px solid var(--color-border); }
+.fx-confirm { margin: auto; width: min(360px, 90%); background: var(--color-surface); color: var(--color-text-primary); padding: 24px; border-radius: 12px; animation: rise .25s; }
+.fx-confirm div { display: flex; justify-content: flex-end; gap: 10px; }
+
+.fx-toast { position: fixed; top: 20px; right: 20px; z-index: 100; display: flex; gap: 10px; align-items: center; min-width: 260px; padding: 14px 16px; border-radius: 8px; background: var(--color-surface); color: var(--color-text-primary); box-shadow: 0 10px 30px #0004; border-left: 5px solid var(--color-success); overflow: hidden; animation: slide .3s; }
+.fx-toast.delete, .fx-toast.error { border-color: var(--color-danger); }
+.fx-toast::after { content: ''; position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: currentColor; opacity: .2; animation: drain 2.6s linear forwards; }
+
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes slide { from { transform: translateX(100%); } }
+@keyframes drive { 0%, 5% { left: 0; } 85%, 100% { left: calc(100% - 40px); } }
+@keyframes shake { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+@keyframes drain { to { width: 0; } }
+@media (max-width: 800px) { .lg { grid-template-columns: 1fr; } .lg-art { padding: 24px; gap: 20px; } .fx-grid { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .lg *, .fx *, .fx-toast { animation: none !important; } .fx-toast::after { display: none; } }

@@ -1,0 +1,1573 @@
+import { useState, useEffect, useRef } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import {
+  LayoutDashboard,
+  Package,
+  Truck,
+  ShoppingCart,
+  Boxes,
+  Users,
+  Wallet,
+  ChartNoAxesCombined,
+  Settings,
+  Menu,
+  Search,
+  Bell,
+  Sun,
+  Moon,
+  ChevronDown,
+  Plus,
+  Download,
+  Filter,
+  ArrowUpRight,
+  TrendingUp,
+  Clock3,
+  CheckCircle2,
+  AlertTriangle,
+  X,
+  LogOut,
+  CalendarDays,
+  Smartphone,
+  ShieldCheck,
+  FileSpreadsheet,
+  Lock,
+  UserCheck,
+  type LucideIcon,
+} from 'lucide-react';
+import {
+  type RoleName,
+  getRolePolicy,
+  canAccessRoute,
+  canPerformAction,
+  setCurrentUser,
+  PARTNER_TYPES,
+} from './rbac/rbac';
+import policies from './rbac/policy.json';
+import { navGroups, roles, initialRecords, initialActivities } from './data/mockData';
+
+type Row = Record<string, any>;
+
+const CURRENCY_FIELDS = new Set([
+  'amount',
+  'total',
+  'freight',
+  'minPrice',
+  'rate',
+  'creditLimit',
+  'outstanding',
+  'available',
+]);
+
+const NUMERIC_FIELDS = new Set([
+  ...CURRENCY_FIELDS,
+  'quantity',
+  'bags',
+  'stock',
+  'items',
+  'ordered',
+  'dispatched',
+  'delivered',
+  'short',
+]);
+
+const iconFor = (label: string) =>
+  label.includes('Dashboard') ? (
+    <LayoutDashboard size={17} />
+  ) : label.includes('Product') ||
+    label.includes('Inventory') ||
+    label.includes('Categories') ||
+    label.includes('Units') ||
+    label.includes('Brands') ? (
+    <Package size={17} />
+  ) : label.includes('Procurement') ? (
+    <ShoppingCart size={17} />
+  ) : label.includes('Sales') ? (
+    <ChartNoAxesCombined size={17} />
+  ) : label.includes('Transport') ||
+    label.includes('Dispatch') ||
+    label.includes('Delivery') ? (
+    <Truck size={17} />
+  ) : label.includes('Credit') || label.includes('Expenses') ? (
+    <Wallet size={17} />
+  ) : label.includes('Partner') ||
+    label.includes('User') ||
+    label.includes('Profile') ? (
+    <Users size={17} />
+  ) : label.includes('Mobile') ? (
+    <Smartphone size={17} />
+  ) : (
+    <Settings size={17} />
+  );
+
+const money = (n: number) =>
+  new Intl.NumberFormat('en-AE', {
+    style: 'currency',
+    currency: 'AED',
+    maximumFractionDigits: 0,
+  }).format(Number(n) || 0);
+
+const SCHEMA: Record<string, string[]> = {
+  'Business Partners': ['name', 'type', 'phone', 'creditLimit', 'outstanding', 'status'],
+  'User Management': ['name', 'email', 'role', 'status'],
+};
+
+function optionsFor(title: string, key: string, role: RoleName): string[] | undefined {
+  if (key === 'role') return roles;
+  if (key === 'status' && SCHEMA[title]) return ['Active', 'Inactive'];
+  if (key === 'type' && title === 'Business Partners')
+    return PARTNER_TYPES[role] ?? ['Retailer', 'Supplier', 'Contractor', 'Architect', 'Broker', 'Transporter'];
+  return undefined;
+}
+
+// Accounts added in User Management come first, then the built-in demo accounts
+function findUser(users: Row[], email: string) {
+  const e = email.trim().toLowerCase();
+  const saved = users.find((u) => String(u.email).toLowerCase() === e);
+  if (saved)
+    return saved.status !== 'Inactive' && roles.includes(saved.role)
+      ? { id: saved.id, name: saved.name, email: saved.email, role: saved.role as RoleName }
+      : null;
+  const hit = Object.entries(policies).find(([, p]) => p.email === e);
+  return hit ? { id: 0, name: hit[1].name, email: hit[1].email, role: hit[0] as RoleName } : null;
+}
+
+function scopeRowsForRole(rows: Row[], role: RoleName): Row[] {
+  const policy = getRolePolicy(role);
+  const types = PARTNER_TYPES[role];
+  if (types) rows = rows.filter((r) => !('phone' in r) || types.includes(r.type));
+  if (policy.dataScope === 'all') return rows;
+
+  const matchesUser = (r: Row) => {
+    const candidates = [
+      r.ownerEmail,
+      r.actorEmail,
+      r.createdBy,
+      r.salesRep,
+      r.assignedTo,
+      r.driver,
+    ]
+      .filter(Boolean)
+      .map((v) => String(v).toLowerCase());
+
+    if (candidates.length === 0) return true;
+    return (
+      candidates.includes(policy.email.toLowerCase()) ||
+      candidates.includes(policy.employeeName.toLowerCase())
+    );
+  };
+
+  return rows.filter(matchesUser);
+}
+
+function App() {
+  const [logged, setLogged] = useState(() => localStorage.getItem('alq_logged') === 'yes');
+  const [role, setRole] = useState<RoleName>(
+    () => (localStorage.getItem('alq_role') as RoleName) || 'Administrator'
+  );
+  const [dark, setDark] = useState(() => localStorage.getItem('alq_theme') === 'dark');
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileMenu, setMobileMenu] = useState(false);
+  const [records, setRecords] = useState<Record<string, Row[]>>(() => {
+    try {
+      return { ...initialRecords, ...JSON.parse(localStorage.getItem('alq_records') || '{}') };
+    } catch {
+      return initialRecords;
+    }
+  });
+  const [toast, setToast] = useState('');
+  const toastTimer = useRef<number | undefined>(undefined);
+
+  const account = findUser(records['User Management'] || [], localStorage.getItem('alq_email') || '');
+  setCurrentUser(account);
+  if (logged && !account) {
+    localStorage.removeItem('alq_logged');
+    setLogged(false);
+  } else if (account && account.role !== role) setRole(account.role);
+
+  const location = useLocation();
+  const navigate = useNavigate();
+  const policy = getRolePolicy(role);
+
+  useEffect(() => {
+    localStorage.setItem('alq_theme', dark ? 'dark' : 'light');
+  }, [dark]);
+
+  useEffect(() => {
+    localStorage.setItem('alq_role', role);
+  }, [role]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    };
+  }, []);
+
+  const notify = (msg: string) => {
+    setToast(msg);
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(''), 2600);
+  };
+
+  const save = (next: Record<string, Row[]>) => {
+    setRecords(next);
+    localStorage.setItem('alq_records', JSON.stringify(next));
+  };
+
+  const logout = () => {
+    localStorage.removeItem('alq_logged');
+    setLogged(false);
+    navigate('/login');
+  };
+
+  const routeEntry = navGroups.flatMap((g) => g.items).find((i) => i[1] === location.pathname);
+  const title = routeEntry?.[0] || 'Dashboard';
+  const currentPath = routeEntry?.[1] || '/';
+  const permittedNavGroups = navGroups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter(([, path]) => canAccessRoute(role, path)),
+    }))
+    .filter((group) => group.items.length > 0);
+
+  const hasRouteAccess = canAccessRoute(role, currentPath);
+  const scopedPageRecords = scopeRowsForRole(records[title] || [], role);
+  const dashboard = currentPath === '/';
+
+  return (
+    <div data-theme={dark ? 'dark' : 'light'} className="app-shell">
+      {!logged ? (
+        <Login
+          users={records['User Management'] || []}
+          onLogin={(r, email) => {
+            localStorage.setItem('alq_email', email);
+            setRole(r);
+            localStorage.setItem('alq_role', r);
+            localStorage.setItem('alq_logged', 'yes');
+            setLogged(true);
+            navigate('/');
+          }}
+        />
+      ) : (
+        <>
+          <aside
+            className={`sidebar ${collapsed ? 'collapsed' : ''} ${
+              mobileMenu ? 'mobile-open' : ''
+            }`}
+          >
+            <div className="brand">
+              <div className="brand-mark">AQ</div>
+              {!collapsed && (
+                <div>
+                  <b>AL-QASWAA</b>
+                  <small>MARKETING ERP</small>
+                </div>
+              )}
+              <button
+                type="button"
+                className="icon-btn sidebar-close"
+                onClick={() => setMobileMenu(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="side-scroll">
+              {permittedNavGroups.map((group) => (
+                <section className="nav-group" key={group.title}>
+                  <div className="nav-caption">{!collapsed ? group.title : '•••'}</div>
+                  {group.items.map(([label, path]) => (
+                    <button
+                      type="button"
+                      key={path}
+                      className={`nav-link ${location.pathname === path ? 'active' : ''}`}
+                      title={label}
+                      onClick={() => {
+                        navigate(path);
+                        setMobileMenu(false);
+                      }}
+                    >
+                      {iconFor(label)}
+                      {!collapsed && <span>{label}</span>}
+                    </button>
+                  ))}
+                </section>
+              ))}
+            </div>
+            {!collapsed && (
+              <div className="sidebar-foot">
+                <div className="secure">
+                  <ShieldCheck size={17} />
+                  <span>
+                    <b>RBAC active · {policy.dataScope}</b>
+                    <small>{policy.department}</small>
+                  </span>
+                </div>
+              </div>
+            )}
+          </aside>
+
+          <main className={`main-area ${collapsed ? 'wide' : ''}`}>
+            <header className="topbar">
+              <div className="top-left">
+                <button
+                  type="button"
+                  className="icon-btn menu-toggle"
+                  onClick={() => setMobileMenu(true)}
+                >
+                  <Menu />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn collapse-toggle"
+                  onClick={() => setCollapsed(!collapsed)}
+                >
+                  <Menu />
+                </button>
+                <div className="breadcrumb">
+                  Workspace <span>/</span> <b>{title}</b>
+                </div>
+              </div>
+
+              <div className="top-actions">
+                <div className="global-search">
+                  <Search size={16} />
+                  <input
+                    placeholder="Search anything..."
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        notify('Global search is ready for API integration');
+                      }
+                    }}
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setDark(!dark)}
+                  title="Toggle theme"
+                >
+                  {dark ? <Sun size={18} /> : <Moon size={18} />}
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn notification"
+                  onClick={() => notify('You are all caught up')}
+                >
+                  <Bell size={18} />
+                  <i />
+                </button>
+                <button
+                  type="button"
+                  className="profile-btn"
+                  onClick={() => navigate('/profile')}
+                  title="View employee profile & role permissions"
+                >
+                  <div className="avatar">{policy.employeeName.slice(0, 1)}</div>
+                  <div className="profile-text">
+                    <b>{policy.employeeName}</b>
+                    <small>{role}</small>
+                  </div>
+                  <ChevronDown size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={logout}
+                  title="Sign out"
+                >
+                  <LogOut size={17} />
+                </button>
+              </div>
+            </header>
+
+            <div className="content">
+              {!hasRouteAccess ? (
+                <AccessDenied role={role} path={currentPath} onBack={() => navigate('/')} />
+              ) : dashboard ? (
+                <Dashboard records={records} navigate={navigate} role={role} />
+              ) : currentPath === '/profile' ? (
+                <ProfilePage role={role} />
+              ) : currentPath === '/settings' ? (
+                <SettingsPage
+                  dark={dark}
+                  setDark={setDark}
+                  role={role}
+                  setRole={setRole}
+                  notify={notify}
+                />
+              ) : currentPath === '/mobile' ? (
+                <MobilePage records={records} role={role} notify={notify} />
+              ) : currentPath.startsWith('/reports/') ? (
+                <ReportPage records={records} title={title} role={role} notify={notify} />
+              ) : (
+                <DataPage
+                  key={title}
+                  title={title}
+                  rows={scopedPageRecords}
+                  allRows={records[title] || []}
+                  role={role}
+                  onSave={(rows, message) => {
+                    const shown = new Set(scopedPageRecords.map((r) => r.id));
+                    const hidden = (records[title] || []).filter((r) => !shown.has(r.id));
+                    const next = { ...records, [title]: [...hidden, ...rows] };
+                    save(next);
+                    notify(message);
+                  }}
+                  notify={notify}
+                />
+              )}
+            </div>
+
+            <footer className="footer">
+              © 2026 Al-Qaswaa Marketing{' '}
+              <span>RBAC frontend prototype · Enforce permissions on backend APIs</span>
+            </footer>
+          </main>
+
+          {mobileMenu && <div className="scrim" onClick={() => setMobileMenu(false)} />}
+          {toast && (
+            <div key={toast} role="status" className={`fx-toast ${/delet/i.test(toast) ? 'delete' : /not permit|required|valid|already/i.test(toast) ? 'error' : ''}`}>
+              {/not permit|required|valid|already/i.test(toast) ? <AlertTriangle size={18} /> : <CheckCircle2 size={18} />}
+              {toast}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function AccessDenied({
+  role,
+  path,
+  onBack,
+}: {
+  role: RoleName;
+  path: string;
+  onBack: () => void;
+}) {
+  return (
+    <div className="access-denied-box">
+      <div className="kpi-icon" style={{ width: 46, height: 46, margin: '0 auto' }}>
+        <Lock size={22} />
+      </div>
+      <h2>Access restricted</h2>
+      <p>
+        Your current role (<b>{role}</b>) does not have permission to open <b>{path}</b>.
+      </p>
+      <button type="button" className="primary-btn" onClick={onBack}>
+        Return to Dashboard
+      </button>
+    </div>
+  );
+}
+
+const STAGES = ['Order confirmed', 'Stock loaded', 'Truck on the way', 'Delivered to retailer'];
+
+function Login({ users, onLogin }: { users: Row[]; onLogin: (r: RoleName, email: string) => void }) {
+  const [user, setUser] = useState('admin@alqaswaa.com');
+  const [password, setPassword] = useState('demo123');
+  const [show, setShow] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [stage, setStage] = useState(0);
+
+  useEffect(() => {
+    const t = window.setInterval(() => setStage((s) => (s + 1) % STAGES.length), 2000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  const signIn = (e: { preventDefault: () => void }) => {
+    e.preventDefault();
+    const found = findUser(users, user);
+    if (!found || !password) return setError('No active account for this email, or password is empty');
+    setError('');
+    setBusy(true);
+    window.setTimeout(() => onLogin(found.role, found.email), 600);
+  };
+
+  return (
+    <div className="lg">
+      <div className="lg-art">
+        <b>Al-Qaswaa Marketing</b>
+        <div>
+          <h1>Cement and steel, tracked from order to delivery.</h1>
+          <div className="lg-route"><Truck className="lg-truck" size={40} /></div>
+          <div className="lg-ends"><span>Depot</span><span>Retailer</span></div>
+          <p className="lg-status" key={stage}>{STAGES[stage]}</p>
+        </div>
+        <small>© 2026 Al-Qaswaa Marketing</small>
+      </div>
+      <div className="lg-panel">
+        <form className="lg-card" onSubmit={signIn}>
+          <h2>Sign in</h2>
+          <div className="lg-chips">
+            {roles.map((r) => (
+              <button type="button" key={r} className={user === policies[r].email ? 'on' : ''}
+                onClick={() => { setUser(policies[r].email); setError(''); }}>
+                {r}
+              </button>
+            ))}
+          </div>
+          <label>Email<input type="email" required value={user} onChange={(e) => setUser(e.target.value)} /></label>
+          <label>Password<input type={show ? 'text' : 'password'} required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+          <button type="button" className="text-btn" onClick={() => setShow(!show)}>{show ? 'Hide' : 'Show'} password</button>
+          {error && <p className="lg-error" role="alert">{error}</p>}
+          <button type="submit" className="primary-btn full" disabled={busy}>{busy ? 'Signing in...' : 'Sign in'}</button>
+          <small>Demo mode: registered email with any password.</small>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function Dashboard({
+  records,
+  navigate,
+  role,
+}: {
+  records: Record<string, Row[]>;
+  navigate: (p: string) => void;
+  role: RoleName;
+}) {
+  const policy = getRolePolicy(role);
+  const isExecutiveOrAdmin = role === 'Administrator' || role === 'Owner / Management';
+
+  const scopedSales = scopeRowsForRole(records['Sales Orders'] || [], role);
+  const scopedPurchases = scopeRowsForRole(records.Procurement || [], role);
+  const scopedDeliveries = scopeRowsForRole(records['Dispatch Tracking'] || [], role);
+  const expenses = records.Expenses || [];
+  const stock = records.Inventory || [];
+
+  const ownSalesTotal = scopedSales.reduce((sum, r) => sum + (Number(r.total) || 0), 0);
+  const allSalesTotal = (records['Sales Orders'] || []).reduce(
+    (sum, r) => sum + (Number(r.total) || 0),
+    0
+  );
+  const totalPurchase = scopedPurchases.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+
+  const visibleActivities =
+    policy.dashboard.employeeActivities === 'all'
+      ? initialActivities
+      : initialActivities.filter(
+          (a) => a.actorEmail === policy.email || a.actorRole === role
+        );
+
+  const kpis: Array<[string, string, string, string, LucideIcon]> = [];
+
+  if (policy.dashboard.totalSales === 'all') {
+    kpis.push(['Total sales', money(allSalesTotal), '12.8%', 'up', TrendingUp]);
+  } else if (policy.dashboard.totalSales === 'own') {
+    kpis.push(['My sales', money(ownSalesTotal), 'Personal scope', 'up', TrendingUp]);
+  }
+
+  if (policy.dashboard.totalPurchases) {
+    kpis.push([
+      policy.dataScope === 'all' ? 'Total purchases' : 'My purchases',
+      money(totalPurchase),
+      '8.2%',
+      'up',
+      ShoppingCart,
+    ]);
+  }
+
+  if (policy.dashboard.completeInventory) {
+    kpis.push(['Stock lines', String(stock.length), 'Across categories', 'neutral', Boxes]);
+  }
+
+  if (policy.dashboard.deliveryTracking === 'all') {
+    kpis.push([
+      'Pending deliveries',
+      String((records['Dispatch Tracking'] || []).filter((d) => d.status !== 'Delivered').length),
+      'Needs attention',
+      'warn',
+      Truck,
+    ]);
+  } else if (
+    policy.dashboard.deliveryTracking === 'assigned' ||
+    policy.dashboard.deliveryTracking === 'relevant'
+  ) {
+    kpis.push([
+      'My deliveries',
+      String(scopedDeliveries.filter((d) => d.status !== 'Delivered').length),
+      policy.dashboard.deliveryTracking === 'assigned' ? 'Assigned to you' : 'Relevant scope',
+      'warn',
+      Truck,
+    ]);
+  }
+
+  const showSalesTable =
+    policy.dashboard.assignedOrders === 'all' || policy.dashboard.assignedOrders === 'own';
+
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <div className="eyebrow">OVERVIEW / {role.toUpperCase()}</div>
+          <h1>
+            Good morning, {policy.employeeName.split(' ')[0]} <span>✦</span>
+          </h1>
+          <p>
+            {policy.department} · Data scope: <b>{policy.dataScope}</b>
+          </p>
+        </div>
+        <div className="heading-actions">
+          {canAccessRoute(role, '/reports/management') && policy.dashboard.financialReports && (
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => navigate('/reports/management')}
+            >
+              <Download size={16} /> Reports
+            </button>
+          )}
+          {canAccessRoute(role, '/sales') && canPerformAction(role, 'create') && (
+            <button
+              type="button"
+              className="primary-btn"
+              onClick={() => navigate('/sales')}
+            >
+              <Plus size={17} /> New sales order
+            </button>
+          )}
+        </div>
+      </div>
+
+      {kpis.length > 0 && (
+        <div className="kpi-grid">
+          {kpis.map(([label, value, delta, kind, Icon]) => (
+            <div className="kpi-card" key={label}>
+              <div className="kpi-top">
+                <span>{label}</span>
+                <div className="kpi-icon">
+                  <Icon size={18} />
+                </div>
+              </div>
+              <strong>{value}</strong>
+              <div className={`kpi-delta ${kind}`}>
+                <TrendingUp size={13} />
+                {delta}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="dashboard-grid">
+        {isExecutiveOrAdmin && (
+          <div className="panel chart-panel">
+            <div className="panel-head">
+              <div>
+                <h3>Business performance</h3>
+                <p>Monthly sales overview · AED</p>
+              </div>
+              <span className="select-pill">
+                Last 6 months <ChevronDown size={13} />
+              </span>
+            </div>
+            <div className="chart-area">
+              <div className="chart-y">
+                <span>80k</span>
+                <span>60k</span>
+                <span>40k</span>
+                <span>20k</span>
+                <span>0</span>
+              </div>
+              <div className="chart-bars">
+                {[
+                  ['Jul', 48],
+                  ['Aug', 62],
+                  ['Sep', 53],
+                  ['Oct', 76],
+                  ['Nov', 65],
+                  ['Dec', 88],
+                ].map(([m, v]) => (
+                  <div className="bar-col" key={String(m)}>
+                    <div className="bar-value">{v}k</div>
+                    <div className="bar" style={{ height: `${v}%` }} />
+                    <small>{m}</small>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="panel">
+          <div className="panel-head">
+            <div>
+              <h3>
+                {policy.dashboard.completeInventory ? 'Inventory snapshot' : 'Employee activities'}
+              </h3>
+              <p>
+                {policy.dashboard.completeInventory
+                  ? 'Current stock by category'
+                  : policy.dashboard.employeeActivities === 'all'
+                  ? 'All logged employee activities'
+                  : `Activities for ${policy.employeeName}`}
+              </p>
+            </div>
+            {policy.dashboard.completeInventory && canAccessRoute(role, '/inventory') && (
+              <button
+                type="button"
+                className="text-btn"
+                onClick={() => navigate('/inventory')}
+              >
+                View all
+              </button>
+            )}
+          </div>
+
+          {policy.dashboard.completeInventory ? (
+            <div className="stock-list">
+              {stock.map((s, i) => (
+                <div className="stock-row" key={s.id}>
+                  <div className={`stock-dot dot-${i % 3}`} />
+                  <div className="stock-info">
+                    <b>{s.category}</b>
+                    <small>{s.product}</small>
+                  </div>
+                  <div className="stock-value">
+                    <b>{(Number(s.quantity) || 0).toLocaleString()}</b>
+                    <small>{s.unit}</small>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="activity-list">
+              {visibleActivities.map((act) => (
+                <div className="activity-item" key={act.id}>
+                  <div className="activity-main">
+                    <b>{act.action}</b>
+                    <small>
+                      {act.actorName} · {act.module}
+                    </small>
+                  </div>
+                  <div className="activity-meta">
+                    <span>{act.actorRole}</span>
+                    <small>{act.time}</small>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {showSalesTable && (
+        <div className="dashboard-grid lower-grid">
+          <div className="panel">
+            <div className="panel-head">
+              <div>
+                <h3>{policy.dataScope === 'all' ? 'Recent sales orders' : 'My sales orders'}</h3>
+                <p>
+                  {policy.dataScope === 'all'
+                    ? 'Latest retailer transactions'
+                    : `Orders scoped to ${policy.employeeName}`}
+                </p>
+              </div>
+              {canAccessRoute(role, '/sales') && (
+                <button
+                  type="button"
+                  className="text-btn"
+                  onClick={() => navigate('/sales')}
+                >
+                  View orders
+                </button>
+              )}
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ORDER</th>
+                    <th>RETAILER</th>
+                    <th>AMOUNT</th>
+                    <th>STATUS</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {scopedSales.map((s) => (
+                    <tr key={s.id}>
+                      <td className="strong-cell">{s.order}</td>
+                      <td>{s.retailer}</td>
+                      <td>{money(s.total)}</td>
+                      <td>
+                        <Status value={s.status} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {isExecutiveOrAdmin && (
+            <div className="panel alert-panel">
+              <div className="panel-head">
+                <div>
+                  <h3>Operational alerts</h3>
+                  <p>Items requiring attention</p>
+                </div>
+                <span className="alert-count">2</span>
+              </div>
+              <div className="alert-item">
+                <div className="alert-icon warning">
+                  <AlertTriangle size={17} />
+                </div>
+                <div>
+                  <b>Low stock detected</b>
+                  <small>Wall Putty 20kg · 180 bags remaining</small>
+                </div>
+              </div>
+              <div className="alert-item">
+                <div className="alert-icon info">
+                  <Clock3 size={17} />
+                </div>
+                <div>
+                  <b>Delivery in progress</b>
+                  <small>DSP-0521 · 20 bags short recorded</small>
+                </div>
+              </div>
+              <div className="alert-item">
+                <div className="alert-icon success">
+                  <CheckCircle2 size={17} />
+                </div>
+                <div>
+                  <b>Expenses updated</b>
+                  <small>{expenses.length} expense records available</small>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function Status({ value }: { value: string }) {
+  const v = (value || 'Active').toLowerCase();
+  const cls =
+    v.includes('pending') || v.includes('review') || v.includes('low')
+      ? 'warning'
+      : v.includes('transit') || v.includes('scheduled')
+      ? 'info'
+      : v.includes('cancel') || v.includes('inactive')
+      ? 'danger'
+      : 'success';
+  return (
+    <span className={`status ${cls}`}>
+      <i />
+      {value}
+    </span>
+  );
+}
+
+function DataPage({
+  title,
+  rows,
+  allRows,
+  role,
+  onSave,
+  notify,
+}: {
+  title: string;
+  rows: Row[];
+  allRows: Row[];
+  role: RoleName;
+  onSave: (r: Row[], message: string) => void;
+  notify: (s: string) => void;
+}) {
+  const policy = getRolePolicy(role);
+  const canCreate = canPerformAction(role, 'create', title);
+  const canEdit = canPerformAction(role, 'edit', title);
+  const canDelete = canPerformAction(role, 'delete', title);
+  const canApprove = canPerformAction(role, 'approve', title);
+  const canExport = canPerformAction(role, 'export', title);
+
+  const [query, setQuery] = useState('');
+  const [modal, setModal] = useState(false);
+  const [editing, setEditing] = useState<Row | null>(null);
+  const [form, setForm] = useState<Row>({});
+
+  const keys = SCHEMA[title] ?? (rows.length
+    ? Object.keys(rows[0]).filter(
+        (k) => !['id', 'ownerEmail', 'actorEmail', 'createdBy', 'salesRep', 'assignedTo'].includes(k)
+      )
+    : []);
+
+  const filtered = rows.filter((r) =>
+    JSON.stringify(r).toLowerCase().includes(query.toLowerCase())
+  );
+
+  const open = (row?: Row) => {
+    if (row && !canEdit) {
+      notify('Your role does not permit editing records');
+      return;
+    }
+    if (!row && !canCreate) {
+      notify('Your role does not permit creating records');
+      return;
+    }
+    setEditing(row || null);
+    const defaults = Object.fromEntries(
+      formKeys.flatMap((k) => (optionsFor(title, k, role) ? [[k, optionsFor(title, k, role)![0]]] : []))
+    );
+    setForm(row ? { ...row } : defaults);
+    setModal(true);
+  };
+
+  const normalizeFieldValue = (key: string, val: any) => {
+    if (NUMERIC_FIELDS.has(key) && String(val).trim() !== '') {
+      const parsed = Number(val);
+      return Number.isNaN(parsed) ? val : parsed;
+    }
+    return val;
+  };
+
+  const submit = () => {
+    if (!Object.values(form).some((v) => String(v ?? '').trim())) {
+      notify('Please enter record details');
+      return;
+    }
+
+    if (SCHEMA[title] && !String(form.name ?? '').trim()) {
+      notify('Name is required');
+      return;
+    }
+    if (title === 'User Management') {
+      const email = String(form.email ?? '').trim().toLowerCase();
+      if (!/^\S+@\S+\.\S+$/.test(email)) return notify('Enter a valid email');
+      if (allRows.some((r) => r.id !== editing?.id && String(r.email).toLowerCase() === email))
+        return notify('This email is already registered');
+    }
+
+    const normalized: Row = title === 'Business Partners' && !editing ? { creditLimit: 0, outstanding: 0 } : {};
+    for (const [k, v] of Object.entries(form)) {
+      normalized[k] = normalizeFieldValue(k, v);
+    }
+
+    const ownershipStamp = editing
+      ? {}
+      : {
+          ownerEmail: policy.email,
+          createdBy: policy.employeeName,
+        };
+
+    const next = editing
+      ? rows.map((r) => (r.id === editing.id ? { ...normalized, id: editing.id } : r))
+      : [
+          ...rows,
+          {
+            ...ownershipStamp,
+            ...normalized,
+            id: Math.max(0, ...allRows.map((r) => Number(r.id) || 0)) + 1,
+          },
+        ];
+
+    onSave(next, `${title}: record ${editing ? 'updated' : 'added'} successfully`);
+    setModal(false);
+  };
+
+  const [doomed, setDoomed] = useState<Row | null>(null);
+  const remove = (row: Row) => {
+    if (!canDelete) return notify('Your role does not permit deleting records');
+    setDoomed(row);
+  };
+  const confirmRemove = () => {
+    onSave(rows.filter((r) => r.id !== doomed!.id), `${title}: record deleted successfully`);
+    setDoomed(null);
+  };
+
+  const approveRow = (row: Row) => {
+    if (!canApprove) {
+      notify('Your role does not permit approvals');
+      return;
+    }
+    const next = rows.map((r) => (r.id === row.id ? { ...r, status: 'Approved' } : r));
+    onSave(next, 'Record approved successfully');
+  };
+
+  const exportCsv = () => {
+    if (!canExport) {
+      notify('Your role does not permit data exports');
+      return;
+    }
+    const csv = [
+      keys.join(','),
+      ...filtered.map((r) => keys.map((k) => JSON.stringify(r[k] ?? '')).join(',')),
+    ].join('\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${title.toLowerCase().replaceAll(' ', '-')}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notify('CSV export downloaded');
+  };
+
+  const reportTitle = title.includes('Report') || title === 'Management Analytics';
+  const formKeys = (keys.length ? keys : ['name', 'description', 'status']).filter(
+    (k) => role === 'Administrator' || !['creditLimit', 'outstanding'].includes(k)
+  );
+  const hasActionCol = canEdit || canDelete || canApprove;
+
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <div className="eyebrow">WORKSPACE / {role.toUpperCase()}</div>
+          <h1>{title}</h1>
+          <p>Manage and monitor {title.toLowerCase()} within your permitted scope.</p>
+        </div>
+        <div className="heading-actions">
+          <span className="scope-badge">Scope: {policy.dataScope}</span>
+          {!canCreate && !canEdit && (
+            <span className="readonly-badge">
+              <Lock size={12} /> Read-only view
+            </span>
+          )}
+          {reportTitle && canExport && (
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => notify('PDF export can be connected to the reporting API')}
+            >
+              <Download size={16} /> Export PDF
+            </button>
+          )}
+          {canCreate && (
+            <button type="button" className="primary-btn" onClick={() => open()}>
+              <Plus size={17} /> Add {title.replace(/s$/, '').replace('Management', 'entry')}
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="summary-strip">
+        <div>
+          <span>Records</span>
+          <b>{rows.length}</b>
+        </div>
+        <div>
+          <span>Showing</span>
+          <b>{filtered.length}</b>
+        </div>
+        <div>
+          <span>Data scope</span>
+          <b>{policy.dataScope.toUpperCase()}</b>
+        </div>
+      </div>
+
+      <div className="panel data-panel">
+        <div className="table-toolbar">
+          <div className="table-search">
+            <Search size={16} />
+            <input
+              placeholder={`Search ${title.toLowerCase()}...`}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+          <button
+            type="button"
+            className="secondary-btn compact"
+            onClick={() =>
+              notify(
+                'Filters are available through search; advanced filters can be added per workflow'
+              )
+            }
+          >
+            <Filter size={15} /> Filter
+          </button>
+          {canExport && (
+            <button
+              type="button"
+              className="secondary-btn compact"
+              onClick={exportCsv}
+            >
+              <FileSpreadsheet size={15} /> Export
+            </button>
+          )}
+        </div>
+
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                {keys.map((k) => (
+                  <th key={k}>{k.replace(/([A-Z])/g, ' $1').toUpperCase()}</th>
+                ))}
+                {hasActionCol && <th>ACTIONS</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((row) => (
+                <tr key={row.id}>
+                  {keys.map((k) => (
+                    <td key={k}>
+                      {k.toLowerCase() === 'status' ? (
+                        <Status value={String(row[k])} />
+                      ) : CURRENCY_FIELDS.has(k) ? (
+                        money(Number(row[k]))
+                      ) : (
+                        String(row[k] ?? '—')
+                      )}
+                    </td>
+                  ))}
+                  {hasActionCol && (
+                    <td>
+                      <div className="row-actions">
+                        {canEdit && (
+                          <button type="button" onClick={() => open(row)}>
+                            Edit
+                          </button>
+                        )}
+                        {canApprove && row.status && row.status !== 'Approved' && (
+                          <button
+                            type="button"
+                            className="approve-action"
+                            onClick={() => approveRow(row)}
+                          >
+                            Approve
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            className="delete-action"
+                            onClick={() => remove(row)}
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          {filtered.length === 0 && (
+            <div className="empty-state">
+              <Package size={25} />
+              <b>No records found</b>
+              <span>Try another search or add a new record if permitted.</span>
+            </div>
+          )}
+        </div>
+
+        <div className="table-foot">
+          Showing {filtered.length} of {rows.length} records{' '}
+          <span>Scoped to {policy.employeeName} ({role})</span>
+        </div>
+      </div>
+
+      {modal && (
+        <div className="modal-backdrop fx" onClick={() => setModal(false)} onKeyDown={(e) => e.key === 'Escape' && setModal(false)}>
+          <form className="fx-drawer" onClick={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); submit(); }}>
+            <div className="fx-head">
+              <div>
+                <h2>{editing ? 'Edit' : 'Add'} {title}</h2>
+                <p>All fields are required.</p>
+              </div>
+              <button type="button" aria-label="Close" onClick={() => setModal(false)}><X /></button>
+            </div>
+            <div className="fx-bar" style={{ width: `${(100 * formKeys.filter((k) => String(form[k] ?? '') !== '').length) / formKeys.length}%` }} />
+            <div className="fx-grid">
+              {formKeys.map((k, i) => {
+                const options = optionsFor(title, k, role);
+                const set = (v: string) => setForm({ ...form, [k]: v });
+                return (
+                  <label key={k}>
+                    {k.replace(/([A-Z])/g, ' $1')}
+                    {options ? (
+                      <select value={form[k] ?? ''} onChange={(e) => set(e.target.value)}>
+                        {options.map((o) => <option key={o}>{o}</option>)}
+                      </select>
+                    ) : (
+                      <input required autoFocus={i === 0} value={form[k] ?? ''} onChange={(e) => set(e.target.value)}
+                        type={NUMERIC_FIELDS.has(k) ? 'number' : k === 'date' ? 'date' : k === 'email' ? 'email' : k === 'phone' ? 'tel' : 'text'}
+                        step="any" min={0} />
+                    )}
+                  </label>
+                );
+              })}
+            </div>
+            <div className="fx-foot">
+              <button type="button" className="secondary-btn" onClick={() => setModal(false)}>Cancel</button>
+              <button type="submit" className="primary-btn">{editing ? 'Save changes' : 'Add record'}</button>
+            </div>
+          </form>
+        </div>
+      )}
+      {doomed && (
+        <div className="modal-backdrop fx" onClick={() => setDoomed(null)}>
+          <div className="fx-confirm" role="alertdialog" onClick={(e) => e.stopPropagation()}>
+            <h3>Delete this record?</h3>
+            <p>This cannot be undone.</p>
+            <div>
+              <button type="button" className="secondary-btn" autoFocus onClick={() => setDoomed(null)}>Cancel</button>
+              <button type="button" className="primary-btn" onClick={confirmRemove}>Delete</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function ProfilePage({ role }: { role: RoleName }) {
+  const policy = getRolePolicy(role);
+  const enabledActions = Object.entries(policy.actions)
+    .filter(([, allowed]) => allowed)
+    .map(([act]) => act.toUpperCase());
+
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <div className="eyebrow">IDENTITY / EMPLOYEE PROFILE</div>
+          <h1>My Profile & Permissions</h1>
+          <p>Active employee credentials, department assignment, and RBAC policy.</p>
+        </div>
+      </div>
+
+      <div className="profile-grid">
+        <div className="panel profile-card">
+          <div className="profile-hero">
+            <div className="avatar-lg">{policy.employeeName.slice(0, 1)}</div>
+            <div>
+              <h3 style={{ margin: 0, fontSize: 16 }}>{policy.employeeName}</h3>
+              <p style={{ margin: '4px 0 0', fontSize: 11, color: 'var(--color-primary)', fontWeight: 700 }}>
+                {policy.role}
+              </p>
+            </div>
+          </div>
+
+          <div className="detail-rows">
+            <div className="detail-row">
+              <span>Employee ID</span>
+              <b>{policy.employeeId}</b>
+            </div>
+            <div className="detail-row">
+              <span>Email</span>
+              <b>{policy.email}</b>
+            </div>
+            <div className="detail-row">
+              <span>Department</span>
+              <b>{policy.department}</b>
+            </div>
+            <div className="detail-row">
+              <span>Record Scope</span>
+              <b>{policy.dataScope.toUpperCase()}</b>
+            </div>
+          </div>
+        </div>
+
+        <div className="panel profile-card">
+          <h3>Permitted Actions</h3>
+          <p style={{ fontSize: 11, color: 'var(--color-text-secondary)' }}>
+            Operations permitted for your assigned role in this workspace:
+          </p>
+          <div className="perm-tags">
+            {enabledActions.length > 0 ? (
+              enabledActions.map((a) => (
+                <span className="perm-tag" key={a}>
+                  {a}
+                </span>
+              ))
+            ) : (
+              <span className="readonly-badge">READ-ONLY</span>
+            )}
+          </div>
+
+          <h3 style={{ marginTop: 22 }}>Permitted Routes</h3>
+          <div className="perm-tags">
+            {policy.allowedRoutes.map((route) => (
+              <span className="perm-tag" key={route}>
+                {route === '*' ? 'All Modules (*)' : route}
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function ReportPage({
+  records,
+  title,
+  role,
+  notify,
+}: {
+  records: Record<string, Row[]>;
+  title: string;
+  role: RoleName;
+  notify: (s: string) => void;
+}) {
+  const canExport = canPerformAction(role, 'export', title);
+  const total = (records.Expenses || []).reduce((a, r) => a + (Number(r.amount) || 0), 0);
+  const sales = (records['Sales Orders'] || []).reduce(
+    (a, r) => a + (Number(r.total) || 0),
+    0
+  );
+
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <div className="eyebrow">REPORTS / ANALYTICS</div>
+          <h1>{title}</h1>
+          <p>Operational insights based on shared demo records.</p>
+        </div>
+        {canExport && (
+          <button
+            type="button"
+            className="primary-btn"
+            onClick={() => notify('Report export prepared for API integration')}
+          >
+            <Download size={16} /> Export report
+          </button>
+        )}
+      </div>
+
+      <div className="kpi-grid">
+        <div className="kpi-card">
+          <span>Sales value</span>
+          <strong>{money(sales)}</strong>
+          <small>From sales orders</small>
+        </div>
+        <div className="kpi-card">
+          <span>Operational expenses</span>
+          <strong>{money(total)}</strong>
+          <small>Recorded expenses</small>
+        </div>
+        <div className="kpi-card">
+          <span>Inventory records</span>
+          <strong>{(records.Inventory || []).length}</strong>
+          <small>Tracked stock lines</small>
+        </div>
+        <div className="kpi-card">
+          <span>Transport records</span>
+          <strong>{(records.Transportation || []).length}</strong>
+          <small>Vehicle assignments</small>
+        </div>
+      </div>
+
+      <div className="panel report-panel">
+        <div className="panel-head">
+          <div>
+            <h3>Report data overview</h3>
+            <p>Use the module pages to edit underlying demo records.</p>
+          </div>
+        </div>
+        <div className="report-links">
+          {[
+            ['Inventory', '/inventory'],
+            ['Sales Orders', '/sales'],
+            ['Credit Management', '/credit'],
+            ['Dispatch Tracking', '/tracking'],
+            ['Expenses', '/expenses'],
+            ['Transportation', '/transport'],
+          ].map(([name]) => (
+            <div key={name}>
+              <span>{name}</span>
+              <b>{(records[name] || []).length} records</b>
+            </div>
+          ))}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function SettingsPage({
+  dark,
+  setDark,
+  role,
+  setRole,
+  notify,
+}: {
+  dark: boolean;
+  setDark: (b: boolean) => void;
+  role: RoleName;
+  setRole: (r: RoleName) => void;
+  notify: (s: string) => void;
+}) {
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <div className="eyebrow">SYSTEM / CONFIGURATION</div>
+          <h1>Workspace settings</h1>
+          <p>Manage your appearance and demo workspace preferences.</p>
+        </div>
+      </div>
+
+      <div className="settings-grid">
+        <div className="panel setting-card">
+          <div className="setting-icon">
+            <Sun />
+          </div>
+          <h3>Appearance</h3>
+          <p>
+            Choose the global application theme. All modules use centralized CSS variables.
+          </p>
+          <div className="theme-options">
+            <button
+              type="button"
+              className={!dark ? 'chosen' : ''}
+              onClick={() => setDark(false)}
+            >
+              <Sun /> Light
+            </button>
+            <button
+              type="button"
+              className={dark ? 'chosen' : ''}
+              onClick={() => setDark(true)}
+            >
+              <Moon /> Dark
+            </button>
+          </div>
+        </div>
+
+        <div className="panel setting-card">
+          <div className="setting-icon">
+            <ShieldCheck />
+          </div>
+          <h3>Prototype information</h3>
+          <p>
+            This frontend uses local mock data. Authentication and permissions require
+            backend enforcement before production.
+          </p>
+          <span className="status warning">Demo environment</span>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function MobilePage({
+  records,
+  role,
+  notify,
+}: {
+  records: Record<string, Row[]>;
+  role: RoleName;
+  notify: (s: string) => void;
+}) {
+  const [tab, setTab] = useState('Today');
+  const deliveries = scopeRowsForRole(records['Delivery Scheduling'] || [], role);
+
+  return (
+    <div className="mobile-demo-wrap">
+      <div className="page-heading">
+        <div>
+          <div className="eyebrow">FIELD OPERATIONS / ANDROID CONCEPT</div>
+          <h1>Mobile operations</h1>
+          <p>Mobile-first delivery and field staff experience preview.</p>
+        </div>
+      </div>
+
+      <div className="phone">
+        <div className="phone-top">
+          <span>9:41</span>
+          <span>●●● ▰</span>
+        </div>
+        <div className="phone-brand">
+          <div className="brand-mark">AQ</div>
+          <div>
+            <b>Al-Qaswaa</b>
+            <small>Field operations</small>
+          </div>
+          <Bell size={19} />
+        </div>
+        <div className="phone-greeting">
+          <small>GOOD MORNING</small>
+          <h2>Today's deliveries</h2>
+          <p>Your assignments are ready.</p>
+        </div>
+        <div className="phone-stats">
+          <div>
+            <b>{deliveries.length}</b>
+            <small>Assigned</small>
+          </div>
+          <div>
+            <b>1</b>
+            <small>Completed</small>
+          </div>
+          <div>
+            <b>{Math.max(0, deliveries.length - 1)}</b>
+            <small>Pending</small>
+          </div>
+        </div>
+        <div className="phone-tabs">
+          {['Today', 'Upcoming', 'Completed'].map((t) => (
+            <button
+              type="button"
+              key={t}
+              className={tab === t ? 'active' : ''}
+              onClick={() => setTab(t)}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+        {deliveries.map((d, i) => (
+          <div className="delivery-card" key={d.id ?? i}>
+            <div className="delivery-top">
+              <b>{d.delivery}</b>
+              <Status value={tab === 'Completed' ? 'Delivered' : d.status} />
+            </div>
+            <h4>{d.retailer}</h4>
+            <p>
+              <CalendarDays size={14} />
+              {d.date} · {d.window}
+            </p>
+            <div className="delivery-bottom">
+              <span>Driver assignment · {d.driver || 'Rashid Khan'}</span>
+              <button
+                type="button"
+                onClick={() => notify('Delivery details opened in mobile preview')}
+              >
+                Details <ArrowUpRight size={13} />
+              </button>
+            </div>
+          </div>
+        ))}
+        <button
+          type="button"
+          className="confirm-delivery"
+          onClick={() => notify('Delivery confirmation saved in demo preview')}
+        >
+          <CheckCircle2 size={17} /> Confirm delivery
+        </button>
+        <div className="phone-nav">
+          <span className="selected">
+            <LayoutDashboard />
+            Home
+          </span>
+          <span>
+            <Truck />
+            Deliveries
+          </span>
+          <span>
+            <Users />
+            Retailers
+          </span>
+          <span>
+            <Settings />
+            More
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default App;
