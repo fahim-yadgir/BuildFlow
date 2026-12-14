@@ -68,7 +68,7 @@ export default function AdminInsights({ title, data, staff, business = '' }: Pro
     return grid(list(title).map((c) => {
       const own = bills.filter((b) => b.retailer === c.name);
       return card(c.id, c.name, [
-        `${c.type} · ${c.phone || '-'} · ${c.address || 'No address'}`,
+        [c.type, c.phone, c.gstNumber ? `GST ${c.gstNumber}` : '', [c.address, c.city].filter(Boolean).join(', ') || 'No address'].filter(Boolean).join(' · '),
         `Total purchase: ${money(sum(own, 'total'))} · Outstanding: ${money(Number(c.outstanding) || 0)}`,
         ...own.map((b) => `${b.date}: ${b.product}, ${b.quantity} (bill ${b.order})`),
       ]);

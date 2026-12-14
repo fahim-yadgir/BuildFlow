@@ -16,6 +16,7 @@ import {
   Sun,
   Moon,
   ChevronDown,
+  Ellipsis,
   Plus,
   Download,
   Filter,
@@ -51,6 +52,7 @@ import MyProfile from './pages/admin/MyProfile';
 import PermissionGrid, { roleTemplate } from './components/PermissionGrid';
 import SuperAdmin from './pages/superadmin/SuperAdmin';
 import { findSession, hashPassword, phoneKey } from './auth/auth';
+import { GSTIN_RE, INDIAN_STATES, PAN_RE, stateFromGst } from './services/partners';
 import { navGroups, roles, initialRecords, initialActivities } from './data/mockData';
 
 type Row = Record<string, any>;
@@ -136,8 +138,31 @@ const SCHEMA: Record<string, string[]> = {
   'Dispatch Tracking': ['reference', 'date', 'order', 'retailer', 'deliveryAddress', 'ordered', 'delivered', 'driver', 'status'],
   Shops: ['name', 'address', 'city', 'phone', 'manager', 'status'],
   Godowns: ['name', 'address', 'city', 'capacity', 'manager', 'status'],
-  'Business Partners': ['name', 'type', 'phone', 'address', 'creditLimit', 'outstanding', 'status'],
+  'Business Partners': ['name', 'type', 'contactPerson', 'phone', 'email', 'gstNumber', 'pan', 'address', 'city', 'state', 'pincode', 'creditLimit', 'outstanding', 'status'],
   'User Management': ['name', 'email', 'phone', 'role', 'locations', 'status'],
+};
+
+// Table columns when the full form has more fields than fit on screen
+const TABLE_COLUMNS: Record<string, string[]> = {
+  'Business Partners': ['name', 'type', 'phone', 'gstNumber', 'city', 'creditLimit', 'outstanding', 'status'],
+};
+const PARTNER_LABELS: Record<string, string> = {
+  name: 'Customer / business name', contactPerson: 'Contact person', phone: 'Mobile number', email: 'Email',
+  gstNumber: 'GST number (GSTIN)', pan: 'PAN number', address: 'Address', city: 'City', state: 'State', pincode: 'Pincode',
+  creditLimit: 'Credit limit', outstanding: 'Outstanding',
+};
+const labelOf = (title: string, k: string) =>
+  (title === 'Business Partners' && PARTNER_LABELS[k]) || COLUMN_LABELS[k] || k.replace(/([A-Z])/g, ' $1');
+const OPTIONAL_FIELDS: Record<string, string[]> = {
+  '*': ['email', 'phone'],
+  'Business Partners': ['email', 'phone', 'contactPerson', 'gstNumber', 'pan', 'pincode', 'creditLimit', 'outstanding'],
+};
+const isOptional = (title: string, k: string) => (OPTIONAL_FIELDS[title] ?? OPTIONAL_FIELDS['*']).includes(k);
+const WIDE_FIELDS = ['address'];
+const FIELD_PROPS: Record<string, Record<string, any>> = {
+  gstNumber: { maxLength: 15, placeholder: '27ABCDE1234F1Z5' },
+  pan: { maxLength: 10, placeholder: 'ABCDE1234F' },
+  pincode: { maxLength: 6, inputMode: 'numeric', placeholder: '421301' },
 };
 
 // Modules whose records belong to one shop or godown
@@ -151,6 +176,7 @@ const splitLocations = (v: unknown) => String(v || '').split(' | ').filter(Boole
 
 function optionsFor(title: string, key: string, role: RoleName): string[] | undefined {
   if (key === 'location') return locationOptions;
+  if (title === 'Business Partners' && key === 'state') return ['', ...INDIAN_STATES];
   if (title === 'Procurement' && key === 'supplier') return supplierOptions;
   if (title === 'Sales Orders' && key === 'retailer') return customerOptions;
   if (title === 'Sales Orders' && key === 'product') return [...new Set(businessStock.map((r) => String(r.product)))];
@@ -199,6 +225,7 @@ function App() {
   const [dark, setDark] = useState(() => localStorage.getItem('alq_theme') === 'dark');
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [records, setRecords] = useState<Record<string, Row[]>>(() => {
     try {
       return { ...initialRecords, ...JSON.parse(localStorage.getItem('alq_records') || '{}') };
@@ -262,12 +289,18 @@ function App() {
     .filter((group) => group.items.length > 0);
 
   const pathOf = (name: string) => navGroups.flatMap((g) => g.items).find((i) => i[0] === name)?.[1] || '/';
-  const adminItems: [string, string][] = [
-    ['Dashboard', '/'], ['My Shops', pathOf('Shops')], ['My Godowns', pathOf('Godowns')], ['Staff', pathOf('User Management')],
-    ['Inventory', pathOf('Inventory')], ['Bills', pathOf('Sales Orders')], ['Delivery Details', pathOf('Dispatch Tracking')],
+  // The admin sidebar shows five main items; everything else sits under "More"
+  const adminMain: [string, string][] = [
+    ['Dashboard', '/'], ['My Shops', pathOf('Shops')], ['Bills', pathOf('Sales Orders')],
+    ['My Godowns', pathOf('Godowns')], ['Staff', pathOf('User Management')],
+  ];
+  const adminMore: [string, string][] = [
+    ['Inventory', pathOf('Inventory')], ['Delivery Details', pathOf('Dispatch Tracking')],
     ['Customers', pathOf('Business Partners')], ['Profile', '/profile'],
   ];
-  const menu = role === 'Administrator' ? [{ title: 'ADMIN', items: adminItems }] : permittedNavGroups;
+  const isAdminMenu = role === 'Administrator';
+  const moreActive = adminMore.some(([, path]) => path === location.pathname);
+  const menu = isAdminMenu ? [{ title: 'ADMIN', items: adminMain }] : permittedNavGroups;
   const hasRouteAccess = canAccessRoute(role, currentPath);
   // Each client (admin) sees only the records of their own business
   const signedIn = (records['User Management'] || []).find((u) => String(u.id) === localStorage.getItem('alq_email'));
@@ -380,6 +413,37 @@ function App() {
                   ))}
                 </section>
               ))}
+              {isAdminMenu && (
+                <section className="nav-group">
+                  <button
+                    type="button"
+                    className={`nav-link more-toggle ${moreActive && !moreOpen ? 'active' : ''}`}
+                    title="More"
+                    aria-expanded={moreOpen || moreActive}
+                    onClick={() => setMoreOpen(!(moreOpen || moreActive))}
+                  >
+                    <Ellipsis size={17} />
+                    {!collapsed && <span>More</span>}
+                    {!collapsed && <ChevronDown size={16} className={`more-chevron ${moreOpen || moreActive ? 'open' : ''}`} />}
+                  </button>
+                  {(moreOpen || moreActive) &&
+                    adminMore.map(([label, path]) => (
+                      <button
+                        type="button"
+                        key={path}
+                        className={`nav-link more-item ${location.pathname === path ? 'active' : ''}`}
+                        title={label}
+                        onClick={() => {
+                          navigate(path);
+                          setMobileMenu(false);
+                        }}
+                      >
+                        {iconFor(label)}
+                        {!collapsed && <span>{label}</span>}
+                      </button>
+                    ))}
+                </section>
+              )}
             </div>
             {!collapsed && (
               <div className="sidebar-foot">
@@ -500,7 +564,8 @@ function App() {
                   allBills={(records['Sales Orders'] || []).filter((r) => r.businessId === businessId)}
                   stock={businessStock}
                   locations={locationOptions}
-                  customers={(records['Business Partners'] || []).filter((r) => r.businessId === businessId && r.type !== 'Supplier')}
+                  customers={(records['Business Partners'] || []).filter((r) => r.businessId === businessId && !['Supplier', 'Transporter'].includes(r.type) && r.status !== 'Inactive')}
+                  canRegister={canPerformAction(role, 'create', 'Business Partners') && canAccessRoute(role, '/partners')}
                   business={(records['User Management'] || []).find((u) => u.id === businessId)?.businessName || ''}
                   businessKey={String(businessId)}
                   stamp={{ businessId, ownerEmail: signedIn?.email || signedIn?.phone, createdBy: signedIn?.name, salesRep: signedIn?.name }}
@@ -547,6 +612,7 @@ function App() {
                   title={title}
                   rows={scopedPageRecords}
                   allRows={records[title] || []}
+                  siblings={view[title] || []}
                   role={role}
                   onSave={(rows, message) => {
                     const shown = new Set(scopedPageRecords.map((r) => r.id));
@@ -983,6 +1049,7 @@ function DataPage({
   title,
   rows,
   allRows,
+  siblings,
   role,
   onSave,
   notify,
@@ -990,6 +1057,7 @@ function DataPage({
   title: string;
   rows: Row[];
   allRows: Row[];
+  siblings: Row[];
   role: RoleName;
   onSave: (r: Row[], message: string) => void;
   notify: (s: string) => void;
@@ -1005,6 +1073,10 @@ function DataPage({
   const [modal, setModal] = useState(false);
   const [editing, setEditing] = useState<Row | null>(null);
   const [form, setForm] = useState<Row>({});
+  const navigate = useNavigate();
+  const location = useLocation();
+  // Set when the person arrived from Billing to register a customer
+  const [returnTo, setReturnTo] = useState<string | null>(null);
 
   const sample = initialRecords[title]?.[0] ?? rows[0];
   const baseKeys: string[] = SCHEMA[title] ?? (sample
@@ -1013,12 +1085,13 @@ function DataPage({
       )
     : []);
   const keys = LOCATION_MODULES.includes(title) && baseKeys.length ? [...baseKeys.filter((k) => k !== 'location'), 'location'] : baseKeys;
+  const columns = TABLE_COLUMNS[title] ?? keys;
 
   const filtered = rows.filter((r) =>
     JSON.stringify(r).toLowerCase().includes(query.toLowerCase())
   );
 
-  const open = (row?: Row) => {
+  const open = (row?: Row, prefill: Row = {}) => {
     if (row && !canEdit) {
       notify('Your role does not permit editing records');
       return;
@@ -1031,9 +1104,27 @@ function DataPage({
     const defaults = Object.fromEntries(
       formKeys.flatMap((k) => (optionsFor(title, k, role) ? [[k, optionsFor(title, k, role)![0]]] : []))
     );
-    setForm(row ? { ...row, password: '' } : defaults);
+    setForm(row ? { ...row, password: '' } : { ...defaults, ...prefill });
     setModal(true);
   };
+
+  // Closing the form after "Register customer" takes the person back to their invoice
+  const closeModal = () => {
+    setModal(false);
+    if (returnTo) {
+      navigate(returnTo, { state: { returned: true } });
+      setReturnTo(null);
+    }
+  };
+
+  useEffect(() => {
+    const s = location.state as { addCustomer?: boolean; returnTo?: string; prefillName?: string } | null;
+    if (title !== 'Business Partners' || !s?.addCustomer) return;
+    navigate(location.pathname, { replace: true, state: null });
+    if (!canCreate) return notify('Your role does not permit creating records');
+    setReturnTo(s.returnTo ?? null);
+    open(undefined, s.prefillName ? { name: s.prefillName } : {});
+  }, [location.state]);
 
   const normalizeFieldValue = (key: string, val: any) => {
     if (NUMERIC_FIELDS.has(key) && String(val).trim() !== '') {
@@ -1079,6 +1170,16 @@ function DataPage({
           return notify('A valid change is not possible: this stock is already sold or moved');
       }
     }
+    if (title === 'Business Partners') {
+      const gst = String(form.gstNumber ?? '').trim().toUpperCase();
+      const pan = String(form.pan ?? '').trim().toUpperCase();
+      if (gst && !GSTIN_RE.test(gst)) return notify('Enter a valid 15 character GST number');
+      if (pan && !PAN_RE.test(pan)) return notify('Enter a valid 10 character PAN number');
+      if (form.phone && String(form.phone).replace(/\D/g, '').length < 10) return notify('Enter a valid mobile number');
+      if (form.pincode && !/^\d{6}$/.test(String(form.pincode).trim())) return notify('Enter a valid 6 digit pincode');
+      if (gst && siblings.some((r) => r.id !== editing?.id && String(r.gstNumber ?? '').toUpperCase() === gst))
+        return notify('This GST number is already registered for another customer');
+    }
     let passwordHash = editing?.passwordHash;
     if (title === 'User Management') {
       const email = String(form.email ?? '').trim().toLowerCase();
@@ -1097,6 +1198,14 @@ function DataPage({
     for (const [k, v] of Object.entries(form)) {
       normalized[k] = normalizeFieldValue(k, v);
     }
+    if (title === 'Business Partners') {
+      for (const k of ['name', 'contactPerson', 'phone', 'email', 'address', 'city', 'pincode']) normalized[k] = String(normalized[k] ?? '').trim();
+      normalized.gstNumber = String(normalized.gstNumber ?? '').trim().toUpperCase();
+      normalized.pan = String(normalized.pan ?? '').trim().toUpperCase();
+      normalized.creditLimit = Number(normalized.creditLimit) || 0;
+      normalized.outstanding = Number(normalized.outstanding) || 0;
+    }
+    const newId = Math.max(0, ...allRows.map((r) => Number(r.id) || 0)) + 1;
 
     const ownershipStamp = editing
       ? {}
@@ -1112,7 +1221,7 @@ function DataPage({
           {
             ...ownershipStamp,
             ...normalized,
-            id: Math.max(0, ...allRows.map((r) => Number(r.id) || 0)) + 1,
+            id: newId,
           },
         ];
 
@@ -1131,6 +1240,10 @@ function DataPage({
     }
     onSave(next, `${title}: record ${editing ? 'updated' : 'added'} successfully`);
     setModal(false);
+    if (returnTo && !editing) {
+      navigate(returnTo, { state: { returned: true, selectCustomerId: newId } });
+      setReturnTo(null);
+    }
   };
 
   const [doomed, setDoomed] = useState<Row | null>(null);
@@ -1259,8 +1372,8 @@ function DataPage({
           <table>
             <thead>
               <tr>
-                {keys.map((k) => (
-                  <th key={k}>{(COLUMN_LABELS[k] ?? k).replace(/([A-Z])/g, ' $1').toUpperCase()}</th>
+                {columns.map((k) => (
+                  <th key={k}>{labelOf(title, k).toUpperCase()}</th>
                 ))}
                 {hasActionCol && <th>ACTIONS</th>}
               </tr>
@@ -1268,7 +1381,7 @@ function DataPage({
             <tbody>
               {filtered.map((row) => (
                 <tr key={row.id}>
-                  {keys.map((k) => (
+                  {columns.map((k) => (
                     <td key={k}>
                       {k.toLowerCase() === 'status' ? (
                         <Status value={String(row[k])} />
@@ -1329,20 +1442,29 @@ function DataPage({
       </div>
 
       {modal && (
-        <div className="modal-backdrop fx" onClick={() => setModal(false)} onKeyDown={(e) => e.key === 'Escape' && setModal(false)}>
+        <div className="modal-backdrop fx" onClick={closeModal} onKeyDown={(e) => e.key === 'Escape' && closeModal()}>
           <form className="fx-drawer" onClick={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); submit(); }}>
             <div className="fx-head">
               <div>
-                <h2>{editing ? 'Edit' : 'Add'} {title}</h2>
-                <p>All fields are required.</p>
+                <h2>{returnTo ? 'Register customer' : `${editing ? 'Edit' : 'Add'} ${title}`}</h2>
+                <p>{returnTo ? 'Save to return to your invoice with this customer selected. ' : ''}Fields marked * are required.</p>
               </div>
-              <button type="button" aria-label="Close" onClick={() => setModal(false)}><X /></button>
+              <button type="button" aria-label="Close" onClick={closeModal}><X /></button>
             </div>
             <div className="fx-bar" style={{ width: `${(100 * formKeys.filter((k) => String(form[k] ?? '') !== '').length) / formKeys.length}%` }} />
             <div className="fx-grid">
               {formKeys.map((k, i) => {
                 const options = optionsFor(title, k, role);
-                const set = (v: string) => setForm({ ...form, [k]: v, ...(k === 'role' ? { permissions: undefined } : {}) });
+                const required = !isOptional(title, k) && !(k === 'password' && editing);
+                const set = (v: string) => {
+                  let extra: Row = {};
+                  if (title === 'Business Partners' && (k === 'gstNumber' || k === 'pan')) {
+                    v = v.toUpperCase();
+                    // The first two digits of a GST number identify the state
+                    if (k === 'gstNumber' && stateFromGst(v)) extra = { state: stateFromGst(v) };
+                  }
+                  setForm({ ...form, [k]: v, ...extra, ...(k === 'role' ? { permissions: undefined } : {}) });
+                };
                 if (k === 'locations') {
                   const chosen = splitLocations(form[k]);
                   return (
@@ -1360,16 +1482,16 @@ function DataPage({
                   );
                 }
                 return (
-                  <label key={k}>
-                    {(COLUMN_LABELS[k] ?? k).replace(/([A-Z])/g, ' $1')}
+                  <label key={k} className={WIDE_FIELDS.includes(k) && title === 'Business Partners' ? 'wide' : ''}>
+                    <span>{labelOf(title, k)}{required && <i className="req"> *</i>}</span>
                     {options ? (
-                      <select value={form[k] ?? ''} onChange={(e) => set(e.target.value)}>
-                        {options.map((o) => <option key={o}>{o}</option>)}
+                      <select required={required} value={form[k] ?? ''} onChange={(e) => set(e.target.value)}>
+                        {options.map((o) => <option key={o} value={o}>{o || 'Select state'}</option>)}
                       </select>
                     ) : (
-                      <input required={!['email', 'phone'].includes(k) && !(k === 'password' && editing)} autoFocus={i === 0} value={form[k] ?? ''} onChange={(e) => set(e.target.value)}
+                      <input required={required} autoFocus={i === 0} value={form[k] ?? ''} onChange={(e) => set(e.target.value)}
                         type={k === 'password' ? 'password' : NUMERIC_FIELDS.has(k) ? 'number' : k === 'date' ? 'date' : k === 'email' ? 'email' : k === 'phone' ? 'tel' : 'text'}
-                        step="any" min={0} />
+                        step="any" min={0} {...(title === 'Business Partners' ? FIELD_PROPS[k] : {})} />
                     )}
                   </label>
                 );
@@ -1379,8 +1501,8 @@ function DataPage({
               )}
             </div>
             <div className="fx-foot">
-              <button type="button" className="secondary-btn" onClick={() => setModal(false)}>Cancel</button>
-              <button type="submit" className="primary-btn">{editing ? 'Save changes' : 'Add record'}</button>
+              <button type="button" className="secondary-btn" onClick={closeModal}>Cancel</button>
+              <button type="submit" className="primary-btn">{editing ? 'Save changes' : returnTo ? 'Save and return to invoice' : 'Add record'}</button>
             </div>
           </form>
         </div>

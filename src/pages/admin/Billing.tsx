@@ -1,15 +1,17 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { applyBills, availableStock } from '../../services/stock';
 import { isInterState, money, printBill, totals } from '../../services/printBill';
+import { GSTIN_RE, formatAddress } from '../../services/partners';
+import CustomerPicker, { CustomerDetails } from '../../components/CustomerPicker';
 
 type Row = Record<string, any>;
 type Props = {
   bills: Row[]; allBills: Row[]; stock: Row[]; locations: string[]; customers: Row[];
-  business: string; businessKey: string; stamp: Row; canCreate: boolean; canDelete: boolean;
+  business: string; businessKey: string; stamp: Row; canCreate: boolean; canDelete: boolean; canRegister: boolean;
   notify: (m: string) => void; onSave: (stock: Row[], bills: Row[]) => void;
 };
 
-const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/;
 const today = () => new Date().toLocaleDateString('en-CA');
 const emptyLine = () => ({ product: '', quantity: '', rate: '', gstRate: '18' });
 
@@ -27,9 +29,35 @@ export default function Billing(p: Props) {
   const [seller, setSeller] = useState<{ gst: string; address: string }>(() => {
     try { return JSON.parse(localStorage.getItem(settingsKey) || '') } catch { return { gst: '', address: '' }; }
   });
-  const blank = { date: today(), retailer: '', gstNumber: '', poNumber: '', poDate: '', location: p.locations[0] || '' };
-  const [head, setHead] = useState(blank);
-  const [lines, setLines] = useState([emptyLine()]);
+  const loc = useLocation();
+  const navigate = useNavigate();
+  const draftKey = `alq_invoice_draft_${p.businessKey}`;
+  const returned = !!(loc.state as Row | null)?.returned;
+  // Coming back from "Register customer": restore the invoice that was being filled in
+  const [draft] = useState<Row | null>(() => {
+    try { return returned ? JSON.parse(sessionStorage.getItem(draftKey) || 'null') : null; } catch { return null; }
+  });
+  const blank = { date: today(), poNumber: '', poDate: '', location: p.locations[0] || '' };
+  const [head, setHead] = useState<Row>(draft?.head ?? blank);
+  const [lines, setLines] = useState<Row[]>(draft?.lines ?? [emptyLine()]);
+  const [customer, setCustomer] = useState<Row | null>(null);
+
+  useEffect(() => { sessionStorage.removeItem(draftKey); }, [draftKey]);
+  useEffect(() => {
+    const s = (loc.state ?? {}) as Row;
+    if (s.selectCustomerId != null) {
+      const found = p.customers.find((c) => c.id === s.selectCustomerId);
+      if (!found) return;
+      setCustomer(found);
+    }
+    if (s.selectCustomerId != null || s.returned) navigate(loc.pathname, { replace: true, state: null });
+  }, [loc.state, p.customers]);
+
+  const registerCustomer = (typedName: string) => {
+    sessionStorage.setItem(draftKey, JSON.stringify({ head, lines }));
+    navigate('/partners', { state: { addCustomer: true, returnTo: loc.pathname, prefillName: typedName } });
+  };
+
   const number = nextNumber(p.allBills, head.date);
   const sum = totals(lines);
   const products = [...new Set(p.stock.filter((s) => s.location === head.location).map((s) => String(s.product)))];
@@ -43,7 +71,9 @@ export default function Billing(p: Props) {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if ([head.gstNumber, seller.gst].some((g) => g && !GSTIN.test(g))) return p.notify('Enter a valid 15 character GST number');
+    if (!customer) return p.notify('A valid customer is required. Choose one or register a new customer');
+    if (seller.gst && !GSTIN_RE.test(seller.gst)) return p.notify('Enter a valid 15 character GST number');
+    if (customer.gstNumber && !GSTIN_RE.test(customer.gstNumber)) return p.notify('This customer has an invalid GST number. Correct it in Customers');
     for (const l of lines) {
       const wanted = lines.filter((x) => x.product === l.product).reduce((n, x) => n + Number(x.quantity), 0);
       const have = availableStock(p.stock, head.location, l.product);
@@ -51,13 +81,17 @@ export default function Billing(p: Props) {
     }
     const id = Date.now();
     const rows = lines.map((l, i) => ({
-      ...p.stamp, ...head, id: id + i, order: number, product: l.product, quantity: Number(l.quantity), rate: Number(l.rate),
+      ...p.stamp, ...head, id: id + i, order: number,
+      retailer: customer.name, customerId: customer.id, gstNumber: customer.gstNumber || '',
+      customerAddress: formatAddress(customer), customerPhone: customer.phone || '', customerState: customer.state || '',
+      product: l.product, quantity: Number(l.quantity), rate: Number(l.rate),
       gstRate: Number(l.gstRate), total: totals([l]).total, status: 'Pending',
     }));
     const result = applyBills(p.stock, [], rows);
     p.onSave(result.stock, [...p.allBills, ...result.bills]);
     setHead({ ...blank, location: head.location });
     setLines([emptyLine()]);
+    setCustomer(null);
     p.notify(`Invoice ${number} added successfully`);
   };
 
@@ -80,14 +114,14 @@ export default function Billing(p: Props) {
         <form className="sa-card inv" onSubmit={submit}>
           <div className="inv-head">
             <h3>Tax invoice {number}</h3>
-            <span>{isInterState(seller.gst, head.gstNumber) ? 'IGST' : 'CGST + SGST'}</span>
+            <span>{isInterState(seller.gst, customer?.gstNumber) ? 'IGST' : 'CGST + SGST'}</span>
+          </div>
+          <div className="inv-customer">
+            <div className="inv-label">Customer name <i className="req">*</i></div>
+            <CustomerPicker customers={p.customers} selected={customer} onSelect={setCustomer} onRegister={registerCustomer} canRegister={p.canRegister} />
+            {customer && <CustomerDetails customer={customer} />}
           </div>
           <div className="sa-form inv-grid">
-            {input('Customer name', head.retailer, (v) => {
-              const known = p.customers.find((c) => c.name === v);
-              setHead({ ...head, retailer: v, gstNumber: known?.gstNumber || head.gstNumber });
-            }, { required: true, list: 'inv-customers' })}
-            {input('Customer GST number', head.gstNumber, (v) => setHead({ ...head, gstNumber: v.toUpperCase() }), { maxLength: 15 })}
             {input('Invoice date', head.date, (v) => setHead({ ...head, date: v }), { type: 'date', required: true })}
             {input('Purchase order number', head.poNumber, (v) => setHead({ ...head, poNumber: v }))}
             {input('Purchase order date', head.poDate, (v) => setHead({ ...head, poDate: v }), { type: 'date' })}
@@ -99,7 +133,6 @@ export default function Billing(p: Props) {
             {input('Your GST number', seller.gst, (v) => updateSeller({ ...seller, gst: v.toUpperCase() }), { maxLength: 15 })}
             {input('Your business address', seller.address, (v) => updateSeller({ ...seller, address: v }))}
           </div>
-          <datalist id="inv-customers">{p.customers.map((c) => <option key={c.id} value={c.name} />)}</datalist>
           {lines.map((l, i) => (
             <div className="sa-form inv-line" key={i}>
               <label>Product
