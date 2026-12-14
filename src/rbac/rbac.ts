@@ -6,7 +6,11 @@ export type Action = 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'export
 const CODE: Record<Action, string> = { view: 'v', create: 'c', edit: 'e', delete: 'd', approve: 'a', export: 'x' };
 const items = navGroups.flatMap((g) => g.items);
 
-const modulesOf = (role: RoleName): Record<string, string> => (policies[role] ?? policies['Reports Viewer']).modules as unknown as Record<string, string>;
+// Permissions chosen by the admin replace the role template for that staff member
+const modulesOf = (role: RoleName): Record<string, string> =>
+  current?.role === role && current.permissions && role !== 'Administrator' && role !== 'Super Admin'
+    ? current.permissions
+    : (policies[role] ?? policies['Reports Viewer']).modules as unknown as Record<string, string>;
 
 export function canPerformAction(role: RoleName, action: Action, module?: string): boolean {
   const m = modulesOf(role);
@@ -20,7 +24,7 @@ export function canAccessRoute(role: RoleName, path: string): boolean {
   return !!title && canPerformAction(role, 'view', title);
 }
 
-type CurrentUser = { name: string; email: string; role: RoleName; id: number };
+type CurrentUser = { name: string; email: string; role: RoleName; id: number; permissions?: Record<string, string> };
 let current: CurrentUser | null = null;
 export const setCurrentUser = (u: CurrentUser | null) => { current = u; };
 

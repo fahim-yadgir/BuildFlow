@@ -1,4 +1,14 @@
 {
+ "Super Admin": {
+  "id": "SA-001",
+  "name": "Super Admin",
+  "email": "superadmin@local",
+  "dept": "Platform",
+  "scope": "all",
+  "modules": {
+   "User Management": "vced"
+  }
+ },
  "Administrator": {
   "id": "EMP-001",
   "name": "Tariq Al-Mansoor",
@@ -60,7 +70,8 @@
    "Units of Measure": "vce",
    "Brands": "vce",
    "Inventory": "vcex",
-   "Inventory Reports": "vx"
+   "Inventory Reports": "vx",
+   "Stock Transfers": "vc"
   }
  },
  "Sales Staff": {

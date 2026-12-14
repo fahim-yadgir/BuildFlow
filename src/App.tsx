@@ -42,7 +42,15 @@ import {
   setCurrentUser,
   PARTNER_TYPES,
 } from './rbac/rbac';
-import policies from './rbac/policy.json';
+import Login from './pages/Login';
+import StockTransfer from './pages/admin/StockTransfer';
+import { applyBills, applyPurchases, availableStock } from './services/stock';
+import Billing from './pages/admin/Billing';
+import AdminInsights from './pages/admin/AdminInsights';
+import MyProfile from './pages/admin/MyProfile';
+import PermissionGrid, { roleTemplate } from './components/PermissionGrid';
+import SuperAdmin from './pages/superadmin/SuperAdmin';
+import { findSession, hashPassword, phoneKey } from './auth/auth';
 import { navGroups, roles, initialRecords, initialActivities } from './data/mockData';
 
 type Row = Record<string, any>;
@@ -59,6 +67,10 @@ const CURRENCY_FIELDS = new Set([
 ]);
 
 const NUMERIC_FIELDS = new Set([
+  'price',
+  'rate',
+  'ordered',
+  'delivered',
   ...CURRENCY_FIELDS,
   'quantity',
   'bags',
@@ -106,35 +118,55 @@ const money = (n: number) =>
     maximumFractionDigits: 0,
   }).format(Number(n) || 0);
 
-const SCHEMA: Record<string, string[]> = {
-  'Business Partners': ['name', 'type', 'phone', 'creditLimit', 'outstanding', 'status'],
-  'User Management': ['name', 'email', 'role', 'status'],
+const STATUS_OPTIONS: Record<string, string[]> = {
+  Shops: ['Active', 'Inactive'],
+  Godowns: ['Active', 'Inactive'],
+  'User Management': ['Active', 'Inactive'],
+  'Business Partners': ['Active', 'Inactive'],
+  Inventory: ['In Stock', 'Low Stock', 'Out of Stock'],
+  'Sales Orders': ['Pending', 'Paid', 'Cancelled'],
+  Procurement: ['Received', 'Ordered', 'Cancelled'],
+  'Dispatch Tracking': ['Pending', 'Dispatched', 'Delivered'],
 };
 
+const SCHEMA: Record<string, string[]> = {
+  Procurement: ['reference', 'date', 'supplier', 'product', 'brand', 'unit', 'quantity', 'rate', 'total', 'status'],
+  Inventory: ['product', 'brand', 'category', 'unit', 'quantity', 'price', 'status'],
+  'Sales Orders': ['order', 'date', 'retailer', 'product', 'quantity', 'rate', 'total', 'status'],
+  'Dispatch Tracking': ['reference', 'date', 'order', 'retailer', 'deliveryAddress', 'ordered', 'delivered', 'driver', 'status'],
+  Shops: ['name', 'address', 'city', 'phone', 'manager', 'status'],
+  Godowns: ['name', 'address', 'city', 'capacity', 'manager', 'status'],
+  'Business Partners': ['name', 'type', 'phone', 'address', 'creditLimit', 'outstanding', 'status'],
+  'User Management': ['name', 'email', 'phone', 'role', 'locations', 'status'],
+};
+
+// Modules whose records belong to one shop or godown
+const LOCATION_MODULES = ['Procurement', 'Inventory', 'Sales Orders', 'Delivery Scheduling', 'Dispatch Planning', 'Dispatch Tracking', 'Transportation', 'Expenses'];
+let locationOptions: string[] = [];
+let customerOptions: string[] = [];
+let supplierOptions: string[] = [];
+let businessStock: Row[] = [];
+const COLUMN_LABELS: Record<string, string> = { retailer: 'customer', order: 'bill no' };
+const splitLocations = (v: unknown) => String(v || '').split(' | ').filter(Boolean);
+
 function optionsFor(title: string, key: string, role: RoleName): string[] | undefined {
-  if (key === 'role') return roles;
-  if (key === 'status' && SCHEMA[title]) return ['Active', 'Inactive'];
+  if (key === 'location') return locationOptions;
+  if (title === 'Procurement' && key === 'supplier') return supplierOptions;
+  if (title === 'Sales Orders' && key === 'retailer') return customerOptions;
+  if (title === 'Sales Orders' && key === 'product') return [...new Set(businessStock.map((r) => String(r.product)))];
+  if (key === 'role') return role === 'Super Admin' ? ['Administrator'] : roles.filter((r) => r !== 'Administrator' && (r as string) !== 'Super Admin');
+  if (key === 'status' && STATUS_OPTIONS[title]) return STATUS_OPTIONS[title];
   if (key === 'type' && title === 'Business Partners')
     return PARTNER_TYPES[role] ?? ['Retailer', 'Supplier', 'Contractor', 'Architect', 'Broker', 'Transporter'];
   return undefined;
-}
-
-// Accounts added in User Management come first, then the built-in demo accounts
-function findUser(users: Row[], email: string) {
-  const e = email.trim().toLowerCase();
-  const saved = users.find((u) => String(u.email).toLowerCase() === e);
-  if (saved)
-    return saved.status !== 'Inactive' && roles.includes(saved.role)
-      ? { id: saved.id, name: saved.name, email: saved.email, role: saved.role as RoleName }
-      : null;
-  const hit = Object.entries(policies).find(([, p]) => p.email === e);
-  return hit ? { id: 0, name: hit[1].name, email: hit[1].email, role: hit[0] as RoleName } : null;
 }
 
 function scopeRowsForRole(rows: Row[], role: RoleName): Row[] {
   const policy = getRolePolicy(role);
   const types = PARTNER_TYPES[role];
   if (types) rows = rows.filter((r) => !('phone' in r) || types.includes(r.type));
+  // Super Admin manages admins; each admin manages only the staff they created
+  rows = rows.filter((r) => !('role' in r) || (role === 'Super Admin' ? r.role === 'Administrator' : r.ownerEmail === policy.email));
   if (policy.dataScope === 'all') return rows;
 
   const matchesUser = (r: Row) => {
@@ -177,7 +209,7 @@ function App() {
   const [toast, setToast] = useState('');
   const toastTimer = useRef<number | undefined>(undefined);
 
-  const account = findUser(records['User Management'] || [], localStorage.getItem('alq_email') || '');
+  const account = findSession(records['User Management'] || [], localStorage.getItem('alq_email') || '');
   setCurrentUser(account);
   if (logged && !account) {
     localStorage.removeItem('alq_logged');
@@ -229,15 +261,72 @@ function App() {
     }))
     .filter((group) => group.items.length > 0);
 
+  const pathOf = (name: string) => navGroups.flatMap((g) => g.items).find((i) => i[0] === name)?.[1] || '/';
+  const adminItems: [string, string][] = [
+    ['Dashboard', '/'], ['My Shops', pathOf('Shops')], ['My Godowns', pathOf('Godowns')], ['Staff', pathOf('User Management')],
+    ['Inventory', pathOf('Inventory')], ['Bills', pathOf('Sales Orders')], ['Delivery Details', pathOf('Dispatch Tracking')],
+    ['Customers', pathOf('Business Partners')], ['Profile', '/profile'],
+  ];
+  const menu = role === 'Administrator' ? [{ title: 'ADMIN', items: adminItems }] : permittedNavGroups;
   const hasRouteAccess = canAccessRoute(role, currentPath);
-  const scopedPageRecords = scopeRowsForRole(records[title] || [], role);
+  // Each client (admin) sees only the records of their own business
+  const signedIn = (records['User Management'] || []).find((u) => String(u.id) === localStorage.getItem('alq_email'));
+  const businessId =
+    signedIn?.role === 'Administrator'
+      ? signedIn.id
+      : (records['User Management'] || []).find((u) => u.role === 'Administrator' && (u.email || u.phone) === signedIn?.ownerEmail)?.id;
+  const allLocations = (['Shops', 'Godowns'] as const).flatMap((k) =>
+    (records[k] || []).filter((r) => r.businessId === businessId).map((r) => `${k.slice(0, -1)}: ${r.name}`)
+  );
+  const isAdmin = signedIn?.role === 'Administrator';
+  locationOptions = isAdmin ? allLocations : splitLocations(signedIn?.locations);
+  businessStock = (records.Inventory || []).filter((r) => r.businessId === businessId);
+  customerOptions = (records['Business Partners'] || [])
+    .filter((r) => r.businessId === businessId && !['Supplier', 'Transporter'].includes(r.type))
+    .map((r) => String(r.name));
+  supplierOptions = (records['Business Partners'] || [])
+    .filter((r) => r.businessId === businessId && r.type === 'Supplier')
+    .map((r) => String(r.name));
+  const view: Record<string, Row[]> = Object.fromEntries(
+    Object.entries(records).map(([k, list]) => [k, k === 'User Management' ? list : list.filter((r) => r.businessId === businessId && (isAdmin || !LOCATION_MODULES.includes(k) || locationOptions.includes(r.location)))])
+  );
+  const myStaff = (records['User Management'] || []).filter((u) => u.ownerEmail && u.ownerEmail === (signedIn?.email || signedIn?.phone));
+  const scopedPageRecords = scopeRowsForRole(view[title] || [], role);
   const dashboard = currentPath === '/';
+
+  const users = records['User Management'] || [];
+  const me = users.find((u) => String(u.id) === localStorage.getItem('alq_email'));
+  if (logged && me?.role === 'Super Admin') {
+    return (
+      <div data-theme={dark ? 'dark' : 'light'}>
+        <SuperAdmin
+          users={users}
+          me={me}
+          save={(next) => {
+            const all = { ...records, 'User Management': next };
+            setRecords(all);
+            localStorage.setItem('alq_records', JSON.stringify(all));
+          }}
+          logout={() => {
+            localStorage.removeItem('alq_logged');
+            localStorage.removeItem('alq_email');
+            setLogged(false);
+          }}
+        />
+      </div>
+    );
+  }
 
   return (
     <div data-theme={dark ? 'dark' : 'light'} className="app-shell">
       {!logged ? (
         <Login
           users={records['User Management'] || []}
+          onSetup={(user) => {
+            const next = { ...records, 'User Management': [user] };
+            setRecords(next);
+            localStorage.setItem('alq_records', JSON.stringify(next));
+          }}
           onLogin={(r, email) => {
             localStorage.setItem('alq_email', email);
             setRole(r);
@@ -271,7 +360,7 @@ function App() {
               </button>
             </div>
             <div className="side-scroll">
-              {permittedNavGroups.map((group) => (
+              {menu.map((group) => (
                 <section className="nav-group" key={group.title}>
                   <div className="nav-caption">{!collapsed ? group.title : '•••'}</div>
                   {group.items.map(([label, path]) => (
@@ -384,9 +473,60 @@ function App() {
               {!hasRouteAccess ? (
                 <AccessDenied role={role} path={currentPath} onBack={() => navigate('/')} />
               ) : dashboard ? (
-                <Dashboard records={records} navigate={navigate} role={role} />
+                role === 'Administrator' ? (
+                  <AdminInsights title="Dashboard" data={view} staff={myStaff} />
+                ) : (
+                  <Dashboard records={view} navigate={navigate} role={role} />
+                )
+              ) : currentPath === '/stock-transfers' ? (
+                <StockTransfer
+                  inventory={(records.Inventory || []).filter((r) => r.businessId === businessId)}
+                  history={view['Stock Transfers'] || []}
+                  mine={locationOptions}
+                  all={allLocations}
+                  canCreate={canPerformAction(role, 'create', 'Stock Transfers')}
+                  notify={notify}
+                  onTransfer={(inventory, entry) =>
+                    save({
+                      ...records,
+                      Inventory: [...(records.Inventory || []).filter((r) => r.businessId !== businessId), ...inventory],
+                      'Stock Transfers': [...(records['Stock Transfers'] || []), { ...entry, businessId }],
+                    })
+                  }
+                />
+              ) : title === 'Sales Orders' ? (
+                <Billing
+                  bills={scopedPageRecords}
+                  allBills={(records['Sales Orders'] || []).filter((r) => r.businessId === businessId)}
+                  stock={businessStock}
+                  locations={locationOptions}
+                  customers={(records['Business Partners'] || []).filter((r) => r.businessId === businessId && r.type !== 'Supplier')}
+                  business={(records['User Management'] || []).find((u) => u.id === businessId)?.businessName || ''}
+                  businessKey={String(businessId)}
+                  stamp={{ businessId, ownerEmail: signedIn?.email || signedIn?.phone, createdBy: signedIn?.name, salesRep: signedIn?.name }}
+                  canCreate={canPerformAction(role, 'create', 'Sales Orders')}
+                  canDelete={canPerformAction(role, 'delete', 'Sales Orders')}
+                  notify={notify}
+                  onSave={(stock, bills) =>
+                    save({
+                      ...records,
+                      Inventory: [...(records.Inventory || []).filter((r) => r.businessId !== businessId), ...stock],
+                      'Sales Orders': [...(records['Sales Orders'] || []).filter((r) => r.businessId !== businessId), ...bills],
+                    })
+                  }
+                />
               ) : currentPath === '/profile' ? (
-                <ProfilePage role={role} />
+                <>
+                  <ProfilePage role={role} />
+                  {signedIn && (
+                    <MyProfile
+                      key={signedIn.id}
+                      me={signedIn}
+                      notify={notify}
+                      onSave={(updated) => save({ ...records, 'User Management': (records['User Management'] || []).map((u) => (u.id === updated.id ? updated : u)) })}
+                    />
+                  )}
+                </>
               ) : currentPath === '/settings' ? (
                 <SettingsPage
                   dark={dark}
@@ -396,10 +536,12 @@ function App() {
                   notify={notify}
                 />
               ) : currentPath === '/mobile' ? (
-                <MobilePage records={records} role={role} notify={notify} />
+                <MobilePage records={view} role={role} notify={notify} />
               ) : currentPath.startsWith('/reports/') ? (
-                <ReportPage records={records} title={title} role={role} notify={notify} />
+                <ReportPage records={view} title={title} role={role} notify={notify} />
               ) : (
+                <>
+                {role === 'Administrator' && <AdminInsights title={title} data={view} staff={myStaff} business={signedIn?.businessName || signedIn?.name} />}
                 <DataPage
                   key={title}
                   title={title}
@@ -409,12 +551,43 @@ function App() {
                   onSave={(rows, message) => {
                     const shown = new Set(scopedPageRecords.map((r) => r.id));
                     const hidden = (records[title] || []).filter((r) => !shown.has(r.id));
-                    const next = { ...records, [title]: [...hidden, ...rows] };
+                    const next: Record<string, Row[]> = { ...records, [title]: [...hidden, ...(title === 'User Management' ? rows : rows.map((r) => ({ ...r, businessId })))] };
+                    if (title === 'Procurement') {
+                      const result = applyPurchases(businessStock, scopedPageRecords, next[title].filter((r) => !hidden.some((h) => h.id === r.id)));
+                      next[title] = [...hidden, ...result.purchases];
+                      next.Inventory = [...(records.Inventory || []).filter((r) => r.businessId !== businessId), ...result.stock.map((r) => ({ ...r, businessId }))];
+                    }
+                    if (title === 'Sales Orders') {
+                      const result = applyBills(businessStock, scopedPageRecords, next[title].filter((r) => !hidden.some((h) => h.id === r.id)));
+                      next[title] = [...hidden, ...result.bills];
+                      next.Inventory = [...(records.Inventory || []).filter((r) => r.businessId !== businessId), ...result.stock];
+                    }
+                    if (title === 'Shops' || title === 'Godowns') {
+                      const prefix = title.slice(0, -1);
+                      rows.forEach((row) => {
+                        const old = (records[title] || []).find((o) => o.id === row.id);
+                        if (!old || old.name === row.name) return;
+                        const from = `${prefix}: ${old.name}`;
+                        const to = `${prefix}: ${row.name}`;
+                        LOCATION_MODULES.forEach((m) => {
+                          next[m] = (next[m] || []).map((r) => (r.businessId === businessId && r.location === from ? { ...r, location: to } : r));
+                        });
+                        next['Stock Transfers'] = (next['Stock Transfers'] || []).map((h) =>
+                          h.businessId === businessId ? { ...h, from: h.from === from ? to : h.from, to: h.to === from ? to : h.to } : h
+                        );
+                        next['User Management'] = (next['User Management'] || []).map((u) =>
+                          u.ownerEmail === (signedIn?.email || signedIn?.phone)
+                            ? { ...u, locations: splitLocations(u.locations).map((l) => (l === from ? to : l)).join(' | ') }
+                            : u
+                        );
+                      });
+                    }
                     save(next);
                     notify(message);
                   }}
                   notify={notify}
                 />
+                </>
               )}
             </div>
 
@@ -458,65 +631,6 @@ function AccessDenied({
       <button type="button" className="primary-btn" onClick={onBack}>
         Return to Dashboard
       </button>
-    </div>
-  );
-}
-
-const STAGES = ['Order confirmed', 'Stock loaded', 'Truck on the way', 'Delivered to retailer'];
-
-function Login({ users, onLogin }: { users: Row[]; onLogin: (r: RoleName, email: string) => void }) {
-  const [user, setUser] = useState('admin@alqaswaa.com');
-  const [password, setPassword] = useState('demo123');
-  const [show, setShow] = useState(false);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [stage, setStage] = useState(0);
-
-  useEffect(() => {
-    const t = window.setInterval(() => setStage((s) => (s + 1) % STAGES.length), 2000);
-    return () => window.clearInterval(t);
-  }, []);
-
-  const signIn = (e: { preventDefault: () => void }) => {
-    e.preventDefault();
-    const found = findUser(users, user);
-    if (!found || !password) return setError('No active account for this email, or password is empty');
-    setError('');
-    setBusy(true);
-    window.setTimeout(() => onLogin(found.role, found.email), 600);
-  };
-
-  return (
-    <div className="lg">
-      <div className="lg-art">
-        <b>Al-Qaswaa Marketing</b>
-        <div>
-          <h1>Cement and steel, tracked from order to delivery.</h1>
-          <div className="lg-route"><Truck className="lg-truck" size={40} /></div>
-          <div className="lg-ends"><span>Depot</span><span>Retailer</span></div>
-          <p className="lg-status" key={stage}>{STAGES[stage]}</p>
-        </div>
-        <small>© 2026 Al-Qaswaa Marketing</small>
-      </div>
-      <div className="lg-panel">
-        <form className="lg-card" onSubmit={signIn}>
-          <h2>Sign in</h2>
-          <div className="lg-chips">
-            {roles.map((r) => (
-              <button type="button" key={r} className={user === policies[r].email ? 'on' : ''}
-                onClick={() => { setUser(policies[r].email); setError(''); }}>
-                {r}
-              </button>
-            ))}
-          </div>
-          <label>Email<input type="email" required value={user} onChange={(e) => setUser(e.target.value)} /></label>
-          <label>Password<input type={show ? 'text' : 'password'} required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
-          <button type="button" className="text-btn" onClick={() => setShow(!show)}>{show ? 'Hide' : 'Show'} password</button>
-          {error && <p className="lg-error" role="alert">{error}</p>}
-          <button type="submit" className="primary-btn full" disabled={busy}>{busy ? 'Signing in...' : 'Sign in'}</button>
-          <small>Demo mode: registered email with any password.</small>
-        </form>
-      </div>
     </div>
   );
 }
@@ -892,11 +1006,13 @@ function DataPage({
   const [editing, setEditing] = useState<Row | null>(null);
   const [form, setForm] = useState<Row>({});
 
-  const keys = SCHEMA[title] ?? (rows.length
-    ? Object.keys(rows[0]).filter(
-        (k) => !['id', 'ownerEmail', 'actorEmail', 'createdBy', 'salesRep', 'assignedTo'].includes(k)
+  const sample = initialRecords[title]?.[0] ?? rows[0];
+  const baseKeys: string[] = SCHEMA[title] ?? (sample
+    ? Object.keys(sample).filter(
+        (k) => !['id', 'businessId', 'stockApplied', 'ownerEmail', 'actorEmail', 'createdBy', 'salesRep', 'assignedTo'].includes(k)
       )
     : []);
+  const keys = LOCATION_MODULES.includes(title) && baseKeys.length ? [...baseKeys.filter((k) => k !== 'location'), 'location'] : baseKeys;
 
   const filtered = rows.filter((r) =>
     JSON.stringify(r).toLowerCase().includes(query.toLowerCase())
@@ -915,7 +1031,7 @@ function DataPage({
     const defaults = Object.fromEntries(
       formKeys.flatMap((k) => (optionsFor(title, k, role) ? [[k, optionsFor(title, k, role)![0]]] : []))
     );
-    setForm(row ? { ...row } : defaults);
+    setForm(row ? { ...row, password: '' } : defaults);
     setModal(true);
   };
 
@@ -927,21 +1043,54 @@ function DataPage({
     return val;
   };
 
-  const submit = () => {
+  const submit = async () => {
     if (!Object.values(form).some((v) => String(v ?? '').trim())) {
       notify('Please enter record details');
       return;
     }
 
-    if (SCHEMA[title] && !String(form.name ?? '').trim()) {
+    if (SCHEMA[title]?.includes('name') && !String(form.name ?? '').trim()) {
       notify('Name is required');
       return;
     }
+    if (LOCATION_MODULES.includes(title) && !locationOptions.includes(form.location))
+      return notify('A valid shop or godown is required');
+    if ((title === 'Shops' || title === 'Godowns') && allRows.some((r) => r.id !== editing?.id && rows.some((o) => o.id === r.id) && String(r.name).toLowerCase() === String(form.name ?? '').trim().toLowerCase()))
+      return notify('This name already exists');
+    if (title === 'Sales Orders' || title === 'Procurement') {
+      form.total = Math.round((Number(form.quantity) || 0) * (Number(form.rate) || 0) * 100) / 100;
+    }
+    if (title === 'Sales Orders') {
+      const quantity = Number(form.quantity) || 0;
+      const returned =
+        editing?.stockApplied && editing.location === form.location && editing.product === form.product ? Number(editing.quantity) || 0 : 0;
+      const available = availableStock(businessStock, form.location, form.product) + returned;
+      if (!customerOptions.includes(form.retailer)) return notify('A valid customer is required. Add one in Customers');
+      if (form.status !== 'Cancelled' && !(quantity > 0 && quantity <= available))
+        return notify(`Enter a valid quantity. Only ${available} in stock at this location`);
+    }
+    if (title === 'Procurement') {
+      if (!supplierOptions.includes(form.supplier)) return notify('A valid supplier is required. Add one with type Supplier');
+      if (!(Number(form.quantity) > 0)) return notify('Enter a valid quantity');
+      if (editing?.stockApplied) {
+        const stays = form.status === 'Received' && form.location === editing.location && form.product === editing.product;
+        const removed = Number(editing.quantity) - (stays ? Number(form.quantity) : 0);
+        if (removed > availableStock(businessStock, editing.location, editing.product))
+          return notify('A valid change is not possible: this stock is already sold or moved');
+      }
+    }
+    let passwordHash = editing?.passwordHash;
     if (title === 'User Management') {
       const email = String(form.email ?? '').trim().toLowerCase();
-      if (!/^\S+@\S+\.\S+$/.test(email)) return notify('Enter a valid email');
-      if (allRows.some((r) => r.id !== editing?.id && String(r.email).toLowerCase() === email))
-        return notify('This email is already registered');
+      const phone = phoneKey(form.phone);
+      const others = allRows.filter((r) => r.id !== editing?.id);
+      if (!email && !phone) return notify('Email or mobile number is required');
+      if (form.phone && phone.length !== 10) return notify('Enter a valid 10 digit mobile number');
+      if (email && others.some((r) => String(r.email ?? '').toLowerCase() === email)) return notify('This email is already registered');
+      if (phone && others.some((r) => phoneKey(r.phone) === phone)) return notify('This mobile number is already registered');
+      if (form.password && String(form.password).length < 8) return notify('A valid password needs 8 characters');
+      if (form.password) passwordHash = await hashPassword(String(form.password));
+      if (!passwordHash) return notify('Password is required');
     }
 
     const normalized: Row = title === 'Business Partners' && !editing ? { creditLimit: 0, outstanding: 0 } : {};
@@ -967,6 +1116,19 @@ function DataPage({
           },
         ];
 
+    if (title === 'User Management') {
+      // store only the hash, never the typed password
+      next.forEach((r) => delete r.password);
+      const saved = editing ? next.find((r) => r.id === editing.id) : next.find((r) => !rows.some((o) => o.id === r.id));
+      if (saved) {
+        saved.passwordHash = passwordHash;
+        saved.permissions = form.permissions ?? roleTemplate(String(form.role));
+      }
+    }
+    if (title === 'Sales Orders' || title === 'Procurement') {
+      const bill = editing ? next.find((r) => r.id === editing.id) : next.find((r) => !rows.some((o) => o.id === r.id));
+      if (bill) bill.total = form.total;
+    }
     onSave(next, `${title}: record ${editing ? 'updated' : 'added'} successfully`);
     setModal(false);
   };
@@ -1009,8 +1171,8 @@ function DataPage({
   };
 
   const reportTitle = title.includes('Report') || title === 'Management Analytics';
-  const formKeys = (keys.length ? keys : ['name', 'description', 'status']).filter(
-    (k) => role === 'Administrator' || !['creditLimit', 'outstanding'].includes(k)
+  const formKeys = [...(keys.length ? keys : ['name', 'description', 'status']), ...(title === 'User Management' ? ['password'] : [])].filter(
+    (k) => k !== 'total' && (role === 'Administrator' || !['creditLimit', 'outstanding'].includes(k))
   );
   const hasActionCol = canEdit || canDelete || canApprove;
 
@@ -1098,7 +1260,7 @@ function DataPage({
             <thead>
               <tr>
                 {keys.map((k) => (
-                  <th key={k}>{k.replace(/([A-Z])/g, ' $1').toUpperCase()}</th>
+                  <th key={k}>{(COLUMN_LABELS[k] ?? k).replace(/([A-Z])/g, ' $1').toUpperCase()}</th>
                 ))}
                 {hasActionCol && <th>ACTIONS</th>}
               </tr>
@@ -1180,22 +1342,41 @@ function DataPage({
             <div className="fx-grid">
               {formKeys.map((k, i) => {
                 const options = optionsFor(title, k, role);
-                const set = (v: string) => setForm({ ...form, [k]: v });
+                const set = (v: string) => setForm({ ...form, [k]: v, ...(k === 'role' ? { permissions: undefined } : {}) });
+                if (k === 'locations') {
+                  const chosen = splitLocations(form[k]);
+                  return (
+                    <fieldset key={k}>
+                      <legend>Shops and godowns</legend>
+                      {locationOptions.length === 0 && <p>Add a shop or godown first.</p>}
+                      {locationOptions.map((o) => (
+                        <label key={o}>
+                          <input type="checkbox" checked={chosen.includes(o)}
+                            onChange={(e) => set((e.target.checked ? [...chosen, o] : chosen.filter((c) => c !== o)).join(' | '))} />
+                          {o}
+                        </label>
+                      ))}
+                    </fieldset>
+                  );
+                }
                 return (
                   <label key={k}>
-                    {k.replace(/([A-Z])/g, ' $1')}
+                    {(COLUMN_LABELS[k] ?? k).replace(/([A-Z])/g, ' $1')}
                     {options ? (
                       <select value={form[k] ?? ''} onChange={(e) => set(e.target.value)}>
                         {options.map((o) => <option key={o}>{o}</option>)}
                       </select>
                     ) : (
-                      <input required autoFocus={i === 0} value={form[k] ?? ''} onChange={(e) => set(e.target.value)}
-                        type={NUMERIC_FIELDS.has(k) ? 'number' : k === 'date' ? 'date' : k === 'email' ? 'email' : k === 'phone' ? 'tel' : 'text'}
+                      <input required={!['email', 'phone'].includes(k) && !(k === 'password' && editing)} autoFocus={i === 0} value={form[k] ?? ''} onChange={(e) => set(e.target.value)}
+                        type={k === 'password' ? 'password' : NUMERIC_FIELDS.has(k) ? 'number' : k === 'date' ? 'date' : k === 'email' ? 'email' : k === 'phone' ? 'tel' : 'text'}
                         step="any" min={0} />
                     )}
                   </label>
                 );
               })}
+              {title === 'User Management' && (
+                <PermissionGrid value={form.permissions ?? roleTemplate(String(form.role))} onChange={(permissions) => setForm({ ...form, permissions })} />
+              )}
             </div>
             <div className="fx-foot">
               <button type="button" className="secondary-btn" onClick={() => setModal(false)}>Cancel</button>

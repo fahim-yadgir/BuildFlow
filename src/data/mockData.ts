@@ -70,6 +70,9 @@ export const navGroups: Array<{ title: string; items: Array<[string, string]> }>
   {
     title: 'SYSTEM',
     items: [
+      ['Shops', '/shops'],
+      ['Godowns', '/godowns'],
+      ['Stock Transfers', '/stock-transfers'],
       ['User Management', '/users'],
       ['Role & Permissions', '/permissions'],
       ['Settings', '/settings'],
