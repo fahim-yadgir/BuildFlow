@@ -4,20 +4,20 @@ export const PLANS = ['Basic', 'Standard', 'Premium'];
 export const CYCLES: Record<string, number> = { Monthly: 1, Quarterly: 3, 'Half yearly': 6, Yearly: 12 };
 export const MODES = ['UPI', 'Cash', 'Bank transfer', 'Cheque', 'Card'];
 export type Payment = {
-  id: number; clientId: number; business: string; plan: string; cycle: string;
+  id: number; clientId: string | number; business: string; plan: string; cycle: string;
   kind: 'New' | 'Renewal'; amount: number; mode: string; date: string; from: string; to: string;
 };
 
 // Payments are kept on the Super Admin's record, so income history stays even if a client is deleted
 export const paymentsOf = (me: UserRecord): Payment[] => me.payments ?? [];
 // The price is typed by the Super Admin. This suggests what the client paid last for the same plan and cycle
-export const lastAmount = (me: UserRecord, clientId: number, plan: string, cycle: string) =>
+export const lastAmount = (me: UserRecord, clientId: string | number, plan: string, cycle: string) =>
   paymentsOf(me).filter((p) => p.clientId === clientId && p.plan === plan && p.cycle === cycle).pop()?.amount;
 
 export const clientsOf = (users: UserRecord[]) => users.filter((u) => u.role === 'Administrator');
 export const keyOf = (u: UserRecord) => u.email || u.phone;
 export const staffOf = (users: UserRecord[], c: UserRecord) => users.filter((u) => u.ownerEmail === keyOf(c));
-export const daysLeft = (end: string) => Math.round((Date.parse(end) - Date.parse(today())) / 86400000);
+export const daysLeft = (end = today()) => Math.round((Date.parse(end) - Date.parse(today())) / 86400000);
 export const statusOf = (c: UserRecord) => (c.status === 'Inactive' ? 'Blocked' : isExpired(c) ? 'Expired' : 'Active');
 
 export const rupees = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;

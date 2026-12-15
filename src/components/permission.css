@@ -1,0 +1,16 @@
+/* Feature permissions and shop/godown assignment inside the staff form */
+.fx-grid > * { min-width: 0; }
+.fx-grid > .permission-editor { grid-column: 1 / -1; display: grid; gap: 16px; }
+.permission-fieldset { min-width: 0; margin: 0; padding: 16px; border: 1px solid var(--color-border); border-radius: 12px; }
+.permission-fieldset legend { padding: 0 8px; font-weight: 700; }
+.permission-help { margin: 0 0 12px; color: var(--color-text-secondary); font-size: 15px; }
+.permission-table-wrap { max-height: 320px; overflow: auto; border: 1px solid var(--color-border); border-radius: 8px; }
+.permission-table-wrap table { width: 100%; min-width: 520px; }
+.permission-table-wrap th { position: sticky; top: 0; background: var(--color-surface); z-index: 1; }
+.permission-table-wrap th:not(:first-child), .permission-table-wrap td:not(:first-child) { text-align: center; }
+.permission-table-wrap input[type="checkbox"], .location-assignment-item input { width: 18px; height: 18px; }
+.location-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.location-assignment-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+.location-assignment-group h4 { margin: 0 0 8px; }
+.location-assignment-item { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+.permission-empty { margin: 0; color: var(--color-text-secondary); }

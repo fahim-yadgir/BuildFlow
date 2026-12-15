@@ -26,7 +26,7 @@ export default function Reports({ users, me, save, say }: Props) {
   const newOnes = list.filter((p) => p.kind === 'New');
   const renewals = list.filter((p) => p.kind === 'Renewal');
   const months = [...new Set(list.map((p) => p.date.slice(0, 7)))].sort().reverse();
-  const paidBy = (id: number) => total(all.filter((p) => p.clientId === id));
+  const paidBy = (id: string | number) => total(all.filter((p) => p.clientId === id));
 
   const remove = (p: Payment) => {
     if (!window.confirm(`Remove the ${rupees(p.amount)} payment from ${p.business}? The client's end date will not change.`)) return;

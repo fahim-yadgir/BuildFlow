@@ -48,7 +48,7 @@ function Clients({ users, me, save, say }: PageProps) {
       row.endDate = periodEnd(row.startDate, row.cycle);
       const amount = Number(typed);
       if (amount > 0) {
-        payment = { id: row.id + 1, clientId: row.id, business: row.businessName, plan: row.plan, cycle: row.cycle, kind: 'New', amount, mode: mode || MODES[0], date: today(), from: row.startDate, to: row.endDate };
+        payment = { id: Number(row.id) + 1, clientId: row.id, business: row.businessName, plan: row.plan, cycle: row.cycle, kind: 'New', amount, mode: mode || MODES[0], date: today(), from: row.startDate, to: row.endDate };
       }
     }
     // keep staff linked if the client's email or mobile changes
@@ -68,7 +68,7 @@ function Clients({ users, me, save, say }: PageProps) {
     <>
       <div className="sa-head">
         <h1>Clients</h1>
-        <button className="primary-btn" onClick={() => setForm({ startDate: today() })}>Add client</button>
+        <button className="primary-btn" onClick={() => setForm({ startDate: today() } as unknown as UserRecord)}>Add client</button>
       </div>
       <input className="sa-search" placeholder="Search by business, name, mobile or city" value={query} onChange={(e) => setQuery(e.target.value)} />
       <div className="sa-card sa-scroll">

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { portal, portalOf } from './auth/portal';
 import { limitReached } from './pages/superadmin/subscription';
@@ -43,6 +43,7 @@ import {
   canAccessRoute,
   canPerformAction,
   setCurrentUser,
+  clearCurrentUser,
   PARTNER_TYPES,
 } from './rbac/rbac';
 import Login from './pages/Login';
@@ -53,7 +54,7 @@ import AdminInsights from './pages/admin/AdminInsights';
 import MyProfile from './pages/admin/MyProfile';
 import PermissionGrid, { roleTemplate } from './components/PermissionGrid';
 import SuperAdmin from './pages/superadmin/SuperAdmin';
-import { findSession, hashPassword, phoneKey } from './auth/auth';
+import { findSession, hashPassword, phoneKey, type UserRecord } from './auth/auth';
 import { GSTIN_RE, INDIAN_STATES, PAN_RE, stateFromGst } from './services/partners';
 import { navGroups, roles, initialRecords, initialActivities } from './data/mockData';
 
@@ -231,6 +232,8 @@ function App() {
   const [dark, setDark] = useState(() => localStorage.getItem('alq_theme') === 'dark');
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
+  // The signed in account is part of the state, so signing in shows the right user straight away
+  const [sessionId, setSessionId] = useState(() => localStorage.getItem('alq_email') || '');
   const [records, setRecords] = useState<Record<string, Row[]>>(() => {
     try {
       return { ...initialRecords, ...JSON.parse(localStorage.getItem('alq_records') || '{}') };
@@ -241,8 +244,18 @@ function App() {
   const [toast, setToast] = useState('');
   const toastTimer = useRef<number | undefined>(undefined);
 
-  const account = findSession(records['User Management'] || [], localStorage.getItem('alq_email') || '');
-  setCurrentUser(account);
+  const account = useMemo(
+  () =>
+    findSession(
+      (records['User Management'] || []) as UserRecord[],
+      sessionId
+    ),
+  [records, sessionId]
+);
+
+// Set while rendering, so the name, email and permissions below are the signed in staff member's own
+setCurrentUser(account);
+useEffect(() => () => clearCurrentUser(), []);
   if (logged && !account) {
     localStorage.removeItem('alq_logged');
     setLogged(false);
@@ -345,8 +358,8 @@ function App() {
     return (
       <div data-theme={dark ? 'dark' : 'light'}>
         <SuperAdmin
-          users={users}
-          me={me}
+          users={users as UserRecord[]}
+          me={me as UserRecord}
           save={(next) => {
             const all = { ...records, 'User Management': next };
             setRecords(all);
@@ -366,7 +379,7 @@ function App() {
     <div data-theme={dark ? 'dark' : 'light'} className="app-shell">
       {!signedInHere ? (
         <Login
-          users={records['User Management'] || []}
+          users={(records['User Management'] || []) as UserRecord[]}
           onSetup={(user) => {
             const next = { ...records, 'User Management': [user] };
             setRecords(next);
@@ -374,6 +387,7 @@ function App() {
           }}
           onLogin={(r, email) => {
             localStorage.setItem('alq_email', email);
+            setSessionId(email);
             setRole(r);
             localStorage.setItem('alq_role', r);
             localStorage.setItem('alq_logged', 'yes');
@@ -602,7 +616,7 @@ function App() {
                   {signedIn && (
                     <MyProfile
                       key={signedIn.id}
-                      me={signedIn}
+                      me={signedIn as UserRecord}
                       notify={notify}
                       onSave={(updated) => save({ ...records, 'User Management': (records['User Management'] || []).map((u) => (u.id === updated.id ? updated : u)) })}
                     />
@@ -633,7 +647,7 @@ function App() {
                   planLimit={
                     signedIn && (title === 'Shops' || title === 'Godowns')
                       ? limitReached(
-                          (records['User Management'] || []).find((u) => u.id === businessId) ?? signedIn,
+                          ((records['User Management'] || []).find((u) => u.id === businessId) ?? signedIn) as UserRecord,
                           title,
                           (records.Shops || []).filter((r) => r.businessId === businessId).length,
                           (records.Godowns || []).filter((r) => r.businessId === businessId).length,
@@ -1346,7 +1360,7 @@ function DataPage({
           {canCreate && planLimit && <span className="readonly-badge">{planLimit}</span>}
           {canCreate && (
             <button type="button" className="primary-btn" disabled={!!planLimit} title={planLimit} onClick={() => open()}>
-              <Plus size={17} /> Add {title.replace(/s$/, '').replace('Management', 'entry')}
+              <Plus size={17} /> Add {title === 'User Management' ? 'staff' : title.replace(/s$/, '').replace('Management', 'entry')}
             </button>
           )}
         </div>
@@ -1477,7 +1491,7 @@ function DataPage({
           <form className="fx-drawer" onClick={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); submit(); }}>
             <div className="fx-head">
               <div>
-                <h2>{returnTo ? 'Register customer' : `${editing ? 'Edit' : 'Add'} ${title}`}</h2>
+                <h2>{returnTo ? 'Register customer' : `${editing ? 'Edit' : 'Add'} ${title === 'User Management' ? 'staff' : title}`}</h2>
                 <p>{returnTo ? 'Save to return to your invoice with this customer selected. ' : ''}Fields marked * are required.</p>
               </div>
               <button type="button" aria-label="Close" onClick={closeModal}><X /></button>
@@ -1496,6 +1510,7 @@ function DataPage({
                   }
                   setForm({ ...form, [k]: v, ...extra, ...(k === 'role' ? { permissions: undefined } : {}) });
                 };
+                if (k === 'locations' && title === 'User Management') return null;
                 if (k === 'locations') {
                   const chosen = splitLocations(form[k]);
                   return (
@@ -1528,7 +1543,17 @@ function DataPage({
                 );
               })}
               {title === 'User Management' && (
-                <PermissionGrid value={form.permissions ?? roleTemplate(String(form.role))} onChange={(permissions) => setForm({ ...form, permissions })} />
+                <PermissionGrid
+                  value={form.permissions ?? roleTemplate(String(form.role))}
+                  onChange={(permissions) => setForm({ ...form, permissions })}
+                  locations={locationOptions.map((value) => ({
+                    value,
+                    label: value.replace(/^(Shop|Godown): /, ''),
+                    type: value.startsWith('Godown: ') ? ('Godown' as const) : ('Shop' as const),
+                  }))}
+                  selectedLocations={splitLocations(form.locations)}
+                  onLocationsChange={(locations) => setForm({ ...form, locations: locations.join(' | ') })}
+/>
               )}
             </div>
             <div className="fx-foot">

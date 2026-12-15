@@ -21,7 +21,7 @@ export default function Dashboard({ users, me, save, say }: Props) {
   const [fyFrom, fyTo] = financialYear();
   const active = clients.filter((c) => statusOf(c) === 'Active');
   const expiring = active.filter((c) => c.endDate && daysLeft(c.endDate) <= 30);
-  const due = [...clients.filter((c) => statusOf(c) === 'Expired'), ...expiring].sort((a, b) => String(a.endDate).localeCompare(b.endDate));
+  const due = [...clients.filter((c) => statusOf(c) === 'Expired'), ...expiring].sort((a, b) => String(a.endDate).localeCompare(String(b.endDate)));
   const chart = Array.from({ length: 12 }, (_, i) => {
     const key = monthKey(i - 11);
     return { month: monthName(key), income: inMonth(key) };

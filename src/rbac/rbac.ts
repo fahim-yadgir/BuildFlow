@@ -27,34 +27,52 @@ type CurrentUser = {
   name: string;
   email: string;
   role: RoleName;
-  id: number;
+  id: string | number;
   permissions?: Record<string, string>;
+  locations?: string[];
+  businessId?: string | number;
 };
 
 let current: CurrentUser | null = null;
 
-export const setCurrentUser = (user: CurrentUser | null) => {
+export const setCurrentUser = (
+  user: CurrentUser | null
+) => {
   current = user;
 };
 
-// Permissions selected by the administrator replace the role template
-// for the currently selected staff member.
+export const getCurrentUser = () => current;
+
+export const clearCurrentUser = () => {
+  current = null;
+};
+
+export const getRoleTemplate = (
+  role: RoleName
+): Record<string, string> => {
+  const policy = policies[role] ?? policies['Reports Viewer'];
+
+  return {
+    ...(policy.modules as unknown as Record<string, string>),
+  };
+};
+
 const modulesOf = (
   role: RoleName
 ): Record<string, string> => {
+  if (role === 'Administrator') {
+    return { '*': 'vcedax' };
+  }
+
   if (
-    current?.role === role &&
-    current.permissions &&
-    role !== 'Administrator' &&
-    role !== 'Super Admin'
+    current &&
+    current.role === role &&
+    current.permissions
   ) {
     return current.permissions;
   }
 
-  const policy =
-    policies[role] ?? policies['Reports Viewer'];
-
-  return policy.modules as unknown as Record<string, string>;
+  return getRoleTemplate(role);
 };
 
 export function canPerformAction(
@@ -62,6 +80,12 @@ export function canPerformAction(
   action: Action,
   module?: string
 ): boolean {
+  if (role === 'Administrator') return true;
+
+  if (role === 'Super Admin') {
+    return true;
+  }
+
   const modules = modulesOf(role);
 
   const flags = module
@@ -75,15 +99,23 @@ export function canAccessRoute(
   role: RoleName,
   path: string
 ): boolean {
-  if (['/', '/profile', '/settings'].includes(path)) {
+  if (role === 'Administrator') return true;
+
+  if (
+    path === '/' ||
+    path === '/profile' ||
+    path === '/settings'
+  ) {
     return true;
   }
 
-  const title = items.find(
-    (item) => item[1] === path
-  )?.[0];
+  const item = items.find(
+    (navigationItem) => navigationItem[1] === path
+  );
 
-  return !!title && canPerformAction(role, 'view', title);
+  if (!item) return false;
+
+  return canPerformAction(role, 'view', item[0]);
 }
 
 export const PARTNER_TYPES: Partial<
@@ -96,13 +128,9 @@ export const PARTNER_TYPES: Partial<
     'Broker',
   ],
 
-  'Purchase Staff': [
-    'Supplier',
-  ],
+  'Purchase Staff': ['Supplier'],
 
-  'Transport Staff': [
-    'Transporter',
-  ],
+  'Transport Staff': ['Transporter'],
 };
 
 export function getRolePolicy(role: RoleName) {
@@ -120,8 +148,7 @@ export function getRolePolicy(role: RoleName) {
     role,
 
     employeeId:
-      current?.role === role &&
-      current.email !== policy.email
+      current?.role === role
         ? `EMP-U${current.id}`
         : policy.id,
 
@@ -136,7 +163,6 @@ export function getRolePolicy(role: RoleName) {
         : policy.email,
 
     department: policy.dept,
-
     dataScope: policy.scope,
 
     allowedRoutes:
@@ -180,8 +206,9 @@ export function getRolePolicy(role: RoleName) {
           ? 'own'
           : 'none',
 
-      employeeActivities:
-        admin ? 'all' : 'own',
+      employeeActivities: admin
+        ? 'all'
+        : 'own',
 
       deliveryTracking:
         admin || role === 'Dispatch Manager'
