@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Truck } from 'lucide-react';
 import type { RoleName } from '../rbac/rbac';
 import { authenticate, hashPassword, hasSuperAdmin, type UserRecord } from '../auth/auth';
+import { PORTALS, portal, portalOf } from '../auth/portal';
 
 const STAGES = ['Order confirmed', 'Stock loaded', 'Truck on the way', 'Delivered to retailer'];
 
@@ -34,10 +35,15 @@ export default function Login({ users, onLogin, onSetup }: {
       return onLogin('Super Admin', '1');
     }
     setBusy(true);
-    const found = await authenticate(users, login, password);
-    if (!found) {
+    const result = await authenticate(users, login, password);
+    if ('error' in result) {
       setBusy(false);
-      return setError('Incorrect email/mobile number or password');
+      return setError(result.error);
+    }
+    const found = result.user;
+    if (portal && portalOf(found.role) !== portal) {
+      setBusy(false);
+      return setError(`This is the ${PORTALS[portal]} sign in. Open /${portalOf(found.role)} for your account`);
     }
     onLogin(found.role as RoleName, String(found.id));
   };
@@ -56,7 +62,7 @@ export default function Login({ users, onLogin, onSetup }: {
       </div>
       <div className="lg-panel">
         <form className="lg-card" onSubmit={signIn}>
-          <h2>{setup ? 'Create Super Admin' : 'Sign in'}</h2>
+          <h2>{setup ? 'Create Super Admin' : portal ? `${PORTALS[portal]} sign in` : 'Sign in'}</h2>
           {setup && <label>Full name<input required autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>}
           <label>{setup ? 'Email' : 'Email or mobile number'}<input type={setup ? 'email' : 'text'} required autoComplete="username" value={login} onChange={(e) => setLogin(e.target.value)} /></label>
           <label>Password<input type={show ? 'text' : 'password'} required value={password} onChange={(e) => setPassword(e.target.value)} /></label>

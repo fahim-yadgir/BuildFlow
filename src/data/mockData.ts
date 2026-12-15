@@ -1,6 +1,5 @@
-import type { RoleName } from '../rbac/rbac';
 
-export const roles: RoleName[] = [
+export const roles = [
   'Administrator',
   'Owner / Management',
   'Purchase Staff',
@@ -10,9 +9,12 @@ export const roles: RoleName[] = [
   'Transport Staff',
   'Driver',
   'Reports Viewer',
-];
+] as const;
 
-export const navGroups: Array<{ title: string; items: Array<[string, string]> }> = [
+export const navGroups: Array<{
+  title: string;
+  items: Array<[string, string]>;
+}> = [
   {
     title: 'GENERAL',
     items: [
@@ -87,7 +89,7 @@ export interface ActivityItem {
   module: string;
   actorName: string;
   actorEmail: string;
-  actorRole: RoleName;
+  actorRole: string;
   time: string;
 }
 
@@ -160,21 +162,25 @@ export const initialRecords: Record<string, any[]> = {
       status: 'Active',
     },
   ],
+
   Categories: [
     { id: 1, name: 'Cement', description: 'Cement products', status: 'Active' },
     { id: 2, name: 'Steel', description: 'Steel products', status: 'Active' },
     { id: 3, name: 'Putty', description: 'Putty products', status: 'Active' },
   ],
+
   'Units of Measure': [
     { id: 1, name: 'Bag', symbol: 'bag' },
     { id: 2, name: 'Metric Ton', symbol: 'MT' },
     { id: 3, name: 'Piece', symbol: 'pcs' },
   ],
+
   Brands: [
     { id: 1, name: 'Al Safwa', type: 'Cement', status: 'Active' },
     { id: 2, name: 'Gulf Steel', type: 'Steel', status: 'Active' },
     { id: 3, name: 'BuildPro', type: 'Putty', status: 'Active' },
   ],
+
   'Business Partners': [
     {
       id: 1,
@@ -210,6 +216,7 @@ export const initialRecords: Record<string, any[]> = {
       status: 'Active',
     },
   ],
+
   'Pricing Management': [
     {
       id: 1,
@@ -228,6 +235,7 @@ export const initialRecords: Record<string, any[]> = {
       unit: 'MT',
     },
   ],
+
   Procurement: [
     {
       id: 1,
@@ -258,6 +266,7 @@ export const initialRecords: Record<string, any[]> = {
       status: 'Received',
     },
   ],
+
   Inventory: [
     {
       id: 1,
@@ -287,6 +296,7 @@ export const initialRecords: Record<string, any[]> = {
       status: 'Low Stock',
     },
   ],
+
   'Sales Orders': [
     {
       id: 1,
@@ -311,6 +321,7 @@ export const initialRecords: Record<string, any[]> = {
       status: 'Pending',
     },
   ],
+
   'Delivery Scheduling': [
     {
       id: 1,
@@ -333,6 +344,7 @@ export const initialRecords: Record<string, any[]> = {
       status: 'Scheduled',
     },
   ],
+
   'Dispatch Planning': [
     {
       id: 1,
@@ -357,6 +369,7 @@ export const initialRecords: Record<string, any[]> = {
       status: 'Review',
     },
   ],
+
   'Dispatch Tracking': [
     {
       id: 1,
@@ -385,6 +398,7 @@ export const initialRecords: Record<string, any[]> = {
       status: 'Delivered',
     },
   ],
+
   Transportation: [
     {
       id: 1,
@@ -405,6 +419,7 @@ export const initialRecords: Record<string, any[]> = {
       status: 'Completed',
     },
   ],
+
   'Credit Management': [
     {
       id: 1,
@@ -425,6 +440,7 @@ export const initialRecords: Record<string, any[]> = {
       salesRep: 'Tariq Al-Mansoor',
     },
   ],
+
   Expenses: [
     {
       id: 1,
@@ -448,6 +464,7 @@ export const initialRecords: Record<string, any[]> = {
       description: 'Main depot monthly rent',
     },
   ],
+
   'User Management': [
     {
       id: 1,
@@ -485,10 +502,36 @@ export const initialRecords: Record<string, any[]> = {
       status: 'Active',
     },
   ],
-  'Role & Permissions': roles.map((r, i) => ({
-    id: i + 1,
-    role: r,
-    access: i === 0 ? 'Full System Access (*)' : 'Policy-Scoped Modules',
+
+  'Role & Permissions': roles.map((role, index) => ({
+    id: index + 1,
+    role,
+    access: index === 0 ? 'Full System Access (*)' : 'Policy-Scoped Modules',
     status: 'Configured',
   })),
 };
+
+// Demo location defaults.
+// The businessId must match the actual demo business ID in App.tsx.
+const DEMO_BUSINESS_ID = 1;
+const DEMO_LOCATION = 'Main Depot';
+
+const locationModules = [
+  'Procurement',
+  'Inventory',
+  'Delivery Scheduling',
+  'Dispatch Planning',
+  'Dispatch Tracking',
+  'Transportation',
+  'Stock Transfers',
+];
+
+Object.entries(initialRecords).forEach(([module, rows]) => {
+  initialRecords[module] = rows.map((row) => ({
+    ...row,
+    businessId: row.businessId ?? DEMO_BUSINESS_ID,
+    ...(locationModules.includes(module)
+      ? { location: row.location ?? DEMO_LOCATION }
+      : {}),
+  }));
+});

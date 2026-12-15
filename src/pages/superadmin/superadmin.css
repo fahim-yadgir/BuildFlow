@@ -1,0 +1,27 @@
+/* Forms open as a popup in the middle of the screen */
+div.modal-backdrop.fx { justify-content: center; align-items: center; padding: 16px; }
+.modal-backdrop.fx .fx-drawer { height: auto; max-height: calc(100dvh - 32px); border-radius: 14px; overflow: hidden; box-shadow: 0 24px 60px #0006; animation: rise .25s; }
+.modal-backdrop.fx .fx-drawer.sa-small { width: min(520px, 100%); }
+.modal-backdrop.fx .fx-confirm { margin: 0; }
+
+.sa-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+.sa-kpi { display: grid; gap: 4px; border-top: 4px solid var(--color-primary); }
+.sa-kpi span, .sa-kpi small { color: var(--color-text-secondary); }
+.sa-kpi b { font-size: 30px; }
+.sa-columns { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; }
+.sa-columns.even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.sa .sa-bar div { flex: 1; height: 12px; border-radius: 6px; background: var(--color-primary-soft); overflow: hidden; }
+.sa .sa-bar div i { display: block; height: 100%; }
+.sa-tag { padding: 3px 10px; border-radius: 20px; font-size: 14px; background: var(--color-primary-soft); }
+.sa-tag.warn { color: var(--color-warning); }
+.sa-tag.bad { color: var(--color-danger); }
+.sa-head { flex-wrap: wrap; }
+.sa a.primary-btn { text-decoration: none; display: inline-flex; align-items: center; }
+.sa-filters { display: flex; gap: 8px; flex-wrap: wrap; }
+.sa-filters select, .sa-filters input { height: 42px; padding: 0 12px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); color: var(--color-text-primary); }
+
+@media (max-width: 1100px) { .sa-columns, .sa-columns.even { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 800px) { .sa > main { padding: 16px; } }
+@media (min-width: 1200px) { .sa-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } .sa-kpi:nth-child(n) { margin-bottom: 0; } }
+.sa-kpis { margin-bottom: 16px; } .sa-kpis .sa-card { margin-bottom: 0; }
+.primary-btn:disabled { opacity: .5; cursor: not-allowed; }

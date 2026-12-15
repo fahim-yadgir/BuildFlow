@@ -1,182 +1,578 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { applyBills, availableStock } from '../../services/stock';
-import { isInterState, money, printBill, totals } from '../../services/printBill';
-import { GSTIN_RE, formatAddress } from '../../services/partners';
-import CustomerPicker, { CustomerDetails } from '../../components/CustomerPicker';
+import { applyBills } from '../../services/stock';
+import './billing.css';
 
 type Row = Record<string, any>;
-type Props = {
-  bills: Row[]; allBills: Row[]; stock: Row[]; locations: string[]; customers: Row[];
-  business: string; businessKey: string; stamp: Row; canCreate: boolean; canDelete: boolean; canRegister: boolean;
-  notify: (m: string) => void; onSave: (stock: Row[], bills: Row[]) => void;
+type OrderStatus = 'Approved' | 'Dispatched' | 'Delivered' | 'Cancelled' | 'Pending' | 'Confirmed';
+
+type Partner = {
+  id: string | number;
+  name: string;
+  type: string;
+  phone: string;
+  city: string;
+  creditLimit: number;
+  outstanding: number;
+  referralCode?: string;
 };
 
-const today = () => new Date().toLocaleDateString('en-CA');
-const emptyLine = () => ({ product: '', quantity: '', rate: '', gstRate: '18' });
+type Product = {
+  id: string | number;
+  inventoryId: string | number;
+  name: string;
+  category: string;
+  brand: string;
+  specification: string;
+  unit: string;
+  stock: number;
+  minPrice: number;
+  rate: number;
+  gstRate: number;
+  hsnCode: string;
+  location: string;
+};
 
-// INV/26-27/0001: the series restarts every April
-function nextNumber(bills: Row[], date: string) {
-  const [y, m] = date.split('-').map(Number);
-  const start = m >= 4 ? y : y - 1;
-  const prefix = `INV/${String(start).slice(2)}-${String(start + 1).slice(2)}/`;
-  const last = Math.max(0, ...bills.filter((b) => String(b.order).startsWith(prefix)).map((b) => Number(String(b.order).slice(prefix.length)) || 0));
-  return prefix + String(last + 1).padStart(4, '0');
+type OrderItem = {
+  productId: string | number;
+  inventoryId: string | number;
+  productName: string;
+  category: string;
+  brand: string;
+  specification: string;
+  unit: string;
+  quantity: number;
+  rate: number;
+  minPrice: number;
+  gstRate: number;
+  hsnCode: string;
+  stock: number;
+  location: string;
+};
+
+type SalesOrder = {
+  id: string;
+  date: string;
+  partnerId: string | number;
+  partnerName: string;
+  referralCode: string;
+  items: OrderItem[];
+  subtotal: number;
+  total: number;
+  status: OrderStatus;
+  dispatchedQuantity: number;
+  deliveredQuantity: number;
+};
+
+type BillingProps = {
+  customers?: Row[];
+  products?: Row[];
+  pricing?: Row[];
+  stock?: Row[];
+  locations?: string[];
+  bills?: Row[];
+  allBills?: Row[];
+  business?: string;
+  businessKey?: string;
+  stamp?: Row;
+  canRegister?: boolean;
+  canCreate?: boolean;
+  canDelete?: boolean;
+  notify?: (message: string) => void;
+  onSave?: (stock: Row[], bills: Row[]) => void;
+};
+
+const money = (value: number) =>
+  new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: 2,
+  }).format(Number.isFinite(value) ? value : 0);
+
+const today = () => new Date().toISOString().slice(0, 10);
+const same = (a: unknown, b: unknown) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+const text = (value: unknown) => String(value ?? '').trim();
+const escapeHtml = (value: unknown) => {
+  const replacements: Record<string, string> = {
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "\'": "&#39;",
+  };
+  return text(value).replace(/[&<>"\']/g, (char) => replacements[char] || char);
+};
+
+function statusForRows(rows: Row[]): OrderStatus {
+  const status = text(rows[0]?.status || 'Approved');
+  if (['Dispatched', 'Delivered', 'Cancelled', 'Pending', 'Confirmed'].includes(status)) return status as OrderStatus;
+  return 'Approved';
 }
 
-export default function Billing(p: Props) {
-  const settingsKey = `alq_seller_${p.businessKey}`;
-  const [seller, setSeller] = useState<{ gst: string; address: string }>(() => {
-    try { return JSON.parse(localStorage.getItem(settingsKey) || '') } catch { return { gst: '', address: '' }; }
-  });
-  const loc = useLocation();
-  const navigate = useNavigate();
-  const draftKey = `alq_invoice_draft_${p.businessKey}`;
-  const returned = !!(loc.state as Row | null)?.returned;
-  // Coming back from "Register customer": restore the invoice that was being filled in
-  const [draft] = useState<Row | null>(() => {
-    try { return returned ? JSON.parse(sessionStorage.getItem(draftKey) || 'null') : null; } catch { return null; }
-  });
-  const blank = { date: today(), poNumber: '', poDate: '', location: p.locations[0] || '' };
-  const [head, setHead] = useState<Row>(draft?.head ?? blank);
-  const [lines, setLines] = useState<Row[]>(draft?.lines ?? [emptyLine()]);
-  const [customer, setCustomer] = useState<Row | null>(null);
-
-  useEffect(() => { sessionStorage.removeItem(draftKey); }, [draftKey]);
-  useEffect(() => {
-    const s = (loc.state ?? {}) as Row;
-    if (s.selectCustomerId != null) {
-      const found = p.customers.find((c) => c.id === s.selectCustomerId);
-      if (!found) return;
-      setCustomer(found);
-    }
-    if (s.selectCustomerId != null || s.returned) navigate(loc.pathname, { replace: true, state: null });
-  }, [loc.state, p.customers]);
-
-  const registerCustomer = (typedName: string) => {
-    sessionStorage.setItem(draftKey, JSON.stringify({ head, lines }));
-    navigate('/partners', { state: { addCustomer: true, returnTo: loc.pathname, prefillName: typedName } });
-  };
-
-  const number = nextNumber(p.allBills, head.date);
-  const sum = totals(lines);
-  const products = [...new Set(p.stock.filter((s) => s.location === head.location).map((s) => String(s.product)))];
-  const invoices = Object.values(p.bills.reduce<Record<string, Row[]>>((all, b) => { (all[b.order] ||= []).push(b); return all; }, {})).reverse();
-
-  const updateSeller = (next: { gst: string; address: string }) => {
-    setSeller(next);
-    localStorage.setItem(settingsKey, JSON.stringify(next));
-  };
-  const setLine = (i: number, key: string, value: string) => setLines(lines.map((l, j) => (j === i ? { ...l, [key]: value } : l)));
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!customer) return p.notify('A valid customer is required. Choose one or register a new customer');
-    if (seller.gst && !GSTIN_RE.test(seller.gst)) return p.notify('Enter a valid 15 character GST number');
-    if (customer.gstNumber && !GSTIN_RE.test(customer.gstNumber)) return p.notify('This customer has an invalid GST number. Correct it in Customers');
-    for (const l of lines) {
-      const wanted = lines.filter((x) => x.product === l.product).reduce((n, x) => n + Number(x.quantity), 0);
-      const have = availableStock(p.stock, head.location, l.product);
-      if (!products.includes(l.product) || wanted > have) return p.notify(`Enter a valid quantity. Only ${have} of ${l.product || 'this product'} in stock`);
-    }
-    const id = Date.now();
-    const rows = lines.map((l, i) => ({
-      ...p.stamp, ...head, id: id + i, order: number,
-      retailer: customer.name, customerId: customer.id, gstNumber: customer.gstNumber || '',
-      customerAddress: formatAddress(customer), customerPhone: customer.phone || '', customerState: customer.state || '',
-      product: l.product, quantity: Number(l.quantity), rate: Number(l.rate),
-      gstRate: Number(l.gstRate), total: totals([l]).total, status: 'Pending',
+function toOrderItems(rows: Row[]): OrderItem[] {
+  return rows
+    .filter((row) => row.product && Number(row.quantity) > 0)
+    .map((row) => ({
+      productId: row.productId ?? row.inventoryId ?? row.id,
+      inventoryId: row.inventoryId ?? row.id,
+      productName: text(row.product),
+      category: text(row.category),
+      brand: text(row.brand),
+      specification: text(row.specification || row.code),
+      unit: text(row.unit),
+      quantity: Number(row.quantity) || 0,
+      rate: Number(row.rate) || 0,
+      minPrice: Number(row.minPrice) || 0,
+      gstRate: Number(row.gstRate) || 0,
+      hsnCode: text(row.hsnCode),
+      stock: Number(row.stock) || 0,
+      location: text(row.location),
     }));
-    const result = applyBills(p.stock, [], rows);
-    p.onSave(result.stock, [...p.allBills, ...result.bills]);
-    setHead({ ...blank, location: head.location });
-    setLines([emptyLine()]);
-    setCustomer(null);
-    p.notify(`Invoice ${number} added successfully`);
-  };
+}
 
-  const change = (rows: Row[], status?: string) => {
-    if (!status && !window.confirm(`Delete invoice ${rows[0].order}? Stock will be returned.`)) return;
-    const next = status ? rows.map((r) => ({ ...r, status })) : [];
-    const result = applyBills(p.stock, rows, next);
-    p.onSave(result.stock, [...p.allBills.filter((b) => !rows.some((r) => r.id === b.id)), ...result.bills]);
-    p.notify(status ? 'Invoice updated successfully' : 'Invoice deleted successfully');
-  };
+export default function Billing({
+  customers = [],
+  products: productMaster = [],
+  pricing = [],
+  stock = [],
+  locations = [],
+  allBills = [],
+  business = '',
+  businessKey = '',
+  stamp,
+  canRegister = false,
+  canCreate = true,
+  canDelete = true,
+  notify,
+  onSave,
+}: BillingProps) {
+  const navigate = useNavigate();
+  const location = useLocation();
 
-  const input = (label: string, value: string, set: (v: string) => void, extra: Row = {}) => (
-    <label>{label}<input value={value} onChange={(e) => set(e.target.value)} {...extra} /></label>
+  const partners = useMemo<Partner[]>(() => customers
+    .filter((customer) => customer.status !== 'Inactive' && !['Supplier', 'Transporter'].includes(text(customer.type)))
+    .map((customer) => ({
+      id: customer.id,
+      name: text(customer.name),
+      type: text(customer.type || 'Retailer'),
+      phone: text(customer.phone || customer.mobile),
+      city: text(customer.city),
+      creditLimit: Number(customer.creditLimit) || 0,
+      outstanding: Number(customer.outstanding) || 0,
+      referralCode: text(customer.referralCode) || undefined,
+    }))
+    .filter((customer) => customer.name), [customers]);
+
+  const inventoryLocations = useMemo(() => {
+    const fromStock = [...new Set(stock.map((row) => text(row.location)))];
+    const available = fromStock.length ? fromStock : locations;
+    return [...new Set(available)];
+  }, [stock, locations]);
+
+  const [selectedLocation, setSelectedLocation] = useState(() => {
+    const firstStockLocation = stock.find((row) => Number(row.quantity) > 0)?.location;
+    return text(firstStockLocation || locations[0] || '');
+  });
+  const [selectedPartnerId, setSelectedPartnerId] = useState<string | number | ''>('');
+  const [partnerSearch, setPartnerSearch] = useState('');
+  const [referralCode, setReferralCode] = useState('');
+  const [orderDate, setOrderDate] = useState(today());
+  const [items, setItems] = useState<OrderItem[]>([]);
+  const [selectedProductId, setSelectedProductId] = useState<string | number | ''>('');
+  const [quantity, setQuantity] = useState<number | ''>('');
+  const [invoiceNote, setInvoiceNote] = useState('');
+  const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
+  const [message, setMessage] = useState('');
+  const [messageType, setMessageType] = useState<'success' | 'error'>('success');
+
+  // Keep the selected location valid if the inventory list changes.
+  useEffect(() => {
+    if (inventoryLocations.length && !inventoryLocations.includes(selectedLocation)) {
+      setSelectedLocation(inventoryLocations[0]);
+      setSelectedProductId('');
+    }
+  }, [inventoryLocations, selectedLocation]);
+
+  // Return from Business Partners with the newly created customer selected.
+  useEffect(() => {
+    const state = location.state as { selectCustomerId?: string | number } | null;
+    if (!state?.selectCustomerId) return;
+    const customer = customers.find((row) => String(row.id) === String(state.selectCustomerId));
+    if (!customer) return;
+    setSelectedPartnerId(customer.id);
+    setPartnerSearch(text(customer.name));
+    setReferralCode(text(customer.referralCode));
+    navigate(location.pathname, { replace: true, state: null });
+  }, [location.state, location.pathname, navigate, customers]);
+
+  const inventoryProducts = useMemo<Product[]>(() => {
+    return stock
+      .filter((row) => same(row.location, selectedLocation) && Number(row.quantity) > 0)
+      .map((row) => {
+        const master = productMaster.find((product) =>
+          same(product.name, row.product) && (!row.brand || !product.brand || same(product.brand, row.brand))
+        );
+        const price = pricing.find((entry) =>
+          same(entry.product, row.product) && (!entry.brand || same(entry.brand, row.brand))
+        );
+        return {
+          id: row.id,
+          inventoryId: row.id,
+          name: text(row.product),
+          category: text(row.category || master?.category),
+          brand: text(row.brand || master?.brand),
+          specification: text(row.specification || master?.specification || master?.code),
+          unit: text(row.unit || master?.unit),
+          stock: Number(row.quantity) || 0,
+          minPrice: Number(price?.minPrice) || 0,
+          rate: Number(price?.rate ?? row.price) || 0,
+          gstRate: Number(row.gstRate ?? master?.gstRate) || 0,
+          hsnCode: text(row.hsnCode || master?.hsnCode || master?.code),
+          location: text(row.location),
+        };
+      });
+  }, [stock, productMaster, pricing, selectedLocation]);
+
+  const selectedPartner = partners.find((partner) => String(partner.id) === String(selectedPartnerId));
+  const selectedProduct = inventoryProducts.find((product) => String(product.id) === String(selectedProductId));
+  const filteredPartners = partners.filter((partner) =>
+    `${partner.name} ${partner.type} ${partner.phone} ${partner.city}`.toLowerCase().includes(partnerSearch.toLowerCase())
   );
 
+  const orderGroups = useMemo<SalesOrder[]>(() => {
+    const groups = new Map<string, Row[]>();
+    allBills.forEach((row) => {
+      const key = text(row.order || row.orderId || row.id);
+      if (!key) return;
+      groups.set(key, [...(groups.get(key) || []), row]);
+    });
+    return [...groups.entries()].map(([id, rows]) => {
+      const lineItems = toOrderItems(rows);
+      const total = rows.reduce((sum, row) => sum + (Number(row.total) || (Number(row.quantity) || 0) * (Number(row.rate) || 0) * (1 + (Number(row.gstRate) || 0) / 100)), 0);
+      return {
+        id,
+        date: text(rows[0]?.date || today()),
+        partnerId: rows[0]?.partnerId ?? rows[0]?.customerId ?? '',
+        partnerName: text(rows[0]?.retailer || rows[0]?.partnerName || rows[0]?.customer || 'Customer'),
+        referralCode: text(rows[0]?.referralCode),
+        items: lineItems,
+        subtotal: total,
+        total,
+        status: statusForRows(rows),
+        dispatchedQuantity: rows.reduce((sum, row) => sum + (Number(row.dispatchedQuantity) || 0), 0),
+        deliveredQuantity: rows.reduce((sum, row) => sum + (Number(row.deliveredQuantity) || 0), 0),
+      };
+    }).sort((a, b) => b.date.localeCompare(a.date));
+  }, [allBills]);
+
+  const taxableTotal = useMemo(() => items.reduce((sum, item) => sum + item.quantity * item.rate, 0), [items]);
+  const gstTotal = useMemo(() => items.reduce((sum, item) => sum + (item.quantity * item.rate * item.gstRate) / 100, 0), [items]);
+  const grandTotal = taxableTotal + gstTotal;
+  const availableCredit = selectedPartner ? selectedPartner.creditLimit - selectedPartner.outstanding : 0;
+  const creditValid = !selectedPartner || ['Architect', 'Broker'].includes(selectedPartner.type) || grandTotal <= availableCredit;
+
+  const getEditingReturnQuantity = (inventoryId: string | number) => {
+    if (!editingOrderId) return 0;
+    return allBills
+      .filter((row) => same(row.order || row.orderId, editingOrderId) && same(row.inventoryId ?? row.id, inventoryId) && row.status !== 'Cancelled')
+      .reduce((sum, row) => sum + (Number(row.quantity) || 0), 0);
+  };
+
+  const stockValid = items.every((item) => {
+    const inventoryRow = stock.find((entry) => String(entry.id) === String(item.inventoryId));
+    if (!inventoryRow) return false;
+    const alreadyInDraft = items
+      .filter((draftItem) => String(draftItem.inventoryId) === String(item.inventoryId))
+      .reduce((sum, draftItem) => sum + draftItem.quantity, 0);
+    return alreadyInDraft <= (Number(inventoryRow.quantity) || 0) + getEditingReturnQuantity(item.inventoryId);
+  });
+
+  const showMessage = (value: string, type: 'success' | 'error' = 'success') => {
+    setMessage(value);
+    setMessageType(type);
+    if (type === 'success') notify?.(value);
+  };
+
+  const openCustomerRegistration = () => {
+    navigate('/partners', {
+      state: {
+        addCustomer: true,
+        returnTo: '/sales',
+        prefillName: partnerSearch.trim(),
+      },
+    });
+  };
+
+  const resetForm = () => {
+    setSelectedPartnerId('');
+    setPartnerSearch('');
+    setReferralCode('');
+    setOrderDate(today());
+    setItems([]);
+    setSelectedProductId('');
+    setQuantity('');
+    setInvoiceNote('');
+    setEditingOrderId(null);
+  };
+
+  const handleProductChange = (id: string) => {
+    setSelectedProductId(id);
+    // Selling price is sourced from Pricing Management; no manual rate field is shown.
+  };
+
+  const addItem = () => {
+    if (!selectedProduct) return showMessage('Please select a product from the selected inventory location.', 'error');
+    const selectedQuantity = Number(quantity);
+    const sellingRate = selectedProduct.rate;
+    if (!Number.isFinite(selectedQuantity) || selectedQuantity <= 0) {
+      return showMessage('Enter a valid quantity.', 'error');
+    }
+    if (!(sellingRate > 0)) {
+      return showMessage('Selling price is not configured. Add it in Pricing Management before billing this product.', 'error');
+    }
+    const alreadyAdded = items.filter((item) => String(item.inventoryId) === String(selectedProduct.inventoryId)).reduce((sum, item) => sum + item.quantity, 0);
+    const available = selectedProduct.stock + getEditingReturnQuantity(selectedProduct.inventoryId);
+    if (alreadyAdded + selectedQuantity > available) {
+      return showMessage(`Only ${Math.max(0, available - alreadyAdded)} ${selectedProduct.unit} is available.`, 'error');
+    }
+    const newItem: OrderItem = {
+      productId: selectedProduct.id,
+      inventoryId: selectedProduct.inventoryId,
+      productName: selectedProduct.name,
+      category: selectedProduct.category,
+      brand: selectedProduct.brand,
+      specification: selectedProduct.specification,
+      unit: selectedProduct.unit,
+      quantity: selectedQuantity,
+      rate: sellingRate,
+      minPrice: selectedProduct.minPrice,
+      gstRate: selectedProduct.gstRate,
+      hsnCode: selectedProduct.hsnCode,
+      stock: selectedProduct.stock,
+      location: selectedProduct.location,
+    };
+    setItems((current) => [...current, newItem]);
+    setSelectedProductId('');
+    setQuantity('');
+    showMessage('Product added to sales order.');
+  };
+
+  const removeItem = (index: number) => setItems((current) => current.filter((_, i) => i !== index));
+
+  const rowsForOrder = (orderId: string) => allBills.filter((row) =>
+    same(row.order || row.orderId || row.id, orderId)
+  );
+
+  const commitOrderRows = (nextOrderRows: Row[], orderId: string) => {
+    if (!onSave) {
+      showMessage('Billing is not connected to ERP save. Check the onSave property in App.tsx.', 'error');
+      return false;
+    }
+    const previousRows = rowsForOrder(orderId);
+    const retainedRows = allBills.filter((row) => !previousRows.some((previous) => String(previous.id) === String(row.id)));
+    const nextAllBills = [...retainedRows, ...nextOrderRows];
+    const result = applyBills(stock, allBills, nextAllBills);
+    onSave(result.stock, result.bills);
+    return true;
+  };
+
+  const saveOrder = () => {
+    if (!canCreate && !editingOrderId) return showMessage('Your role does not permit creating sales orders.', 'error');
+    if (!selectedPartner) return showMessage('Please select a customer / business partner.', 'error');
+    if (!items.length) return showMessage('Add at least one product.', 'error');
+    if (items.some((item) => !(item.rate > 0))) return showMessage('Selling price is missing in Pricing Management for one or more products.', 'error');
+    if (!stockValid) return showMessage('Stock validation failed. Check the available inventory quantity.', 'error');
+    if (!creditValid) return showMessage('Customer credit limit exceeded.', 'error');
+    if (!stamp?.businessId && !businessKey) return showMessage('Business information is missing. Cannot save this order.', 'error');
+
+    const orderId = editingOrderId || `SO-${Date.now()}`;
+    const nextRows = items.map((item, index) => ({
+      id: `${orderId}-${index + 1}`,
+      order: orderId,
+      orderId,
+      partnerId: selectedPartner.id,
+      partnerName: selectedPartner.name,
+      retailer: selectedPartner.name,
+      referralCode,
+      date: orderDate,
+      productId: item.productId,
+      inventoryId: item.inventoryId,
+      product: item.productName,
+      brand: item.brand,
+      category: item.category,
+      specification: item.specification,
+      quantity: item.quantity,
+      unit: item.unit,
+      rate: item.rate,
+      minPrice: item.minPrice,
+      gstRate: item.gstRate,
+      hsnCode: item.hsnCode,
+      taxableAmount: item.quantity * item.rate,
+      gstAmount: (item.quantity * item.rate * item.gstRate) / 100,
+      total: item.quantity * item.rate * (1 + item.gstRate / 100),
+      location: item.location,
+      businessId: stamp?.businessId ?? businessKey,
+      ownerEmail: stamp?.ownerEmail,
+      createdBy: stamp?.createdBy,
+      salesRep: stamp?.salesRep,
+      invoiceNote,
+      status: 'Approved',
+      stockApplied: false,
+      items: items.length,
+    }));
+
+    if (commitOrderRows(nextRows, orderId)) {
+      showMessage(editingOrderId ? 'Sales order updated and inventory recalculated.' : 'Sales order created and inventory updated.');
+      resetForm();
+    }
+  };
+
+  const editOrder = (order: SalesOrder) => {
+    if (['Dispatched', 'Delivered', 'Cancelled'].includes(order.status)) {
+      return showMessage('This order cannot be edited in its current status.', 'error');
+    }
+    if (!order.items.length) return showMessage('This older sales order has no item-level inventory details and cannot be edited here.', 'error');
+    setEditingOrderId(order.id);
+    setSelectedPartnerId(order.partnerId);
+    setPartnerSearch(order.partnerName);
+    setReferralCode(order.referralCode);
+    setInvoiceNote(text(allBills.find((row) => same(row.order || row.orderId, order.id))?.invoiceNote));
+    setOrderDate(order.date);
+    setItems(order.items.map((item) => ({ ...item })));
+    setSelectedLocation(order.items[0]?.location || selectedLocation);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const updateOrderStatus = (orderId: string, status: OrderStatus) => {
+    if (status === 'Cancelled' && !canDelete) return showMessage('Your role does not permit cancelling sales orders.', 'error');
+    const currentRows = rowsForOrder(orderId);
+    if (!currentRows.length) return showMessage('Order records were not found.', 'error');
+    const updatedRows = currentRows.map((row) => ({ ...row, status }));
+    if (commitOrderRows(updatedRows, orderId)) showMessage(status === 'Cancelled' ? 'Order cancelled and stock restored.' : `Order marked as ${status.toLowerCase()}.`);
+  };
+
+  const dispatchOrder = (order: SalesOrder) => {
+    if (!['Approved', 'Confirmed', 'Pending'].includes(order.status)) return;
+    if (!order.items.length) return showMessage('This order has no inventory line details.', 'error');
+    const orderPartner = partners.find((partner) => String(partner.id) === String(order.partnerId));
+    const orderAvailableCredit = orderPartner ? orderPartner.creditLimit - orderPartner.outstanding : 0;
+    if (orderPartner && !['Architect', 'Broker'].includes(orderPartner.type) && order.total > Math.max(0, orderAvailableCredit)) {
+      return showMessage('Dispatch blocked: customer credit limit exceeded.', 'error');
+    }
+    updateOrderStatus(order.id, 'Dispatched');
+  };
+
+  const markDelivered = (orderId: string) => updateOrderStatus(orderId, 'Delivered');
+
+  const printOrder = (order: SalesOrder) => {
+    const rows = order.items.map((item) => {
+      const taxable = item.quantity * item.rate;
+      const tax = taxable * (item.gstRate || 0) / 100;
+      return `<tr>
+        <td>${escapeHtml(item.productName)}<small>${escapeHtml(item.brand)} ${escapeHtml(item.specification)}</small></td>
+        <td>${escapeHtml(item.hsnCode || '—')}</td>
+        <td>${item.quantity} ${escapeHtml(item.unit)}</td>
+        <td>${Number(item.gstRate || 0)}%</td>
+        <td>${money(tax)}</td>
+        <td>${money(taxable + tax)}</td>
+      </tr>`;
+    }).join('');
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) return showMessage('Please allow pop-ups to print this order.', 'error');
+    printWindow.document.write(`<!doctype html><html><head><title>${escapeHtml(order.id)}</title>
+      <style>body{font-family:Arial,sans-serif;padding:30px;color:#222}h2{margin-bottom:4px}table{width:100%;border-collapse:collapse;margin-top:24px}th,td{border:1px solid #ddd;padding:10px;text-align:left}th{background:#f3f2ee}.total{text-align:right;margin-top:24px;font-size:20px;font-weight:bold}</style>
+      </head><body><h2>${escapeHtml(business || 'Business')}</h2><hr/><h3>Sales Order: ${escapeHtml(order.id)}</h3>
+      <p>Date: ${escapeHtml(order.date)}</p><p>Customer: ${escapeHtml(order.partnerName)}</p>
+      <p>Referral Code: ${escapeHtml(order.referralCode || '—')}</p><table><thead><tr><th>Product details</th><th>HSN/SAC</th><th>Quantity</th><th>GST</th><th>GST amount</th><th>Line total</th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="total">Invoice Total: ${money(order.total)}</div><p>${escapeHtml((allBills.find((r) => same(r.order || r.orderId, order.id)) || {}).invoiceNote || '')}</p><p>Status: ${escapeHtml(order.status)}</p></body></html>`);
+    printWindow.document.close();
+    printWindow.print();
+  };
+
   return (
-    <>
-      <h1>Billing</h1>
-      {p.canCreate && (
-        <form className="sa-card inv" onSubmit={submit}>
-          <div className="inv-head">
-            <h3>Tax invoice {number}</h3>
-            <span>{isInterState(seller.gst, customer?.gstNumber) ? 'IGST' : 'CGST + SGST'}</span>
-          </div>
-          <div className="inv-customer">
-            <div className="inv-label">Customer name <i className="req">*</i></div>
-            <CustomerPicker customers={p.customers} selected={customer} onSelect={setCustomer} onRegister={registerCustomer} canRegister={p.canRegister} />
-            {customer && <CustomerDetails customer={customer} />}
-          </div>
-          <div className="sa-form inv-grid">
-            {input('Invoice date', head.date, (v) => setHead({ ...head, date: v }), { type: 'date', required: true })}
-            {input('Purchase order number', head.poNumber, (v) => setHead({ ...head, poNumber: v }))}
-            {input('Purchase order date', head.poDate, (v) => setHead({ ...head, poDate: v }), { type: 'date' })}
-            <label>Shop or godown
-              <select required value={head.location} onChange={(e) => { setHead({ ...head, location: e.target.value }); setLines([emptyLine()]); }}>
-                {p.locations.map((l) => <option key={l}>{l}</option>)}
-              </select>
-            </label>
-            {input('Your GST number', seller.gst, (v) => updateSeller({ ...seller, gst: v.toUpperCase() }), { maxLength: 15 })}
-            {input('Your business address', seller.address, (v) => updateSeller({ ...seller, address: v }))}
-          </div>
-          {lines.map((l, i) => (
-            <div className="sa-form inv-line" key={i}>
-              <label>Product
-                <select required value={l.product} onChange={(e) => setLine(i, 'product', e.target.value)}>
-                  <option value="">Choose...</option>
-                  {products.map((x) => <option key={x}>{x}</option>)}
-                </select>
-              </label>
-              {input(l.product ? `Qty (stock ${availableStock(p.stock, head.location, l.product)})` : 'Qty', l.quantity, (v) => setLine(i, 'quantity', v), { type: 'number', required: true, min: 0.001, step: 'any' })}
-              {input('Rate', l.rate, (v) => setLine(i, 'rate', v), { type: 'number', required: true, min: 0, step: 'any' })}
-              {input('GST %', l.gstRate, (v) => setLine(i, 'gstRate', v), { type: 'number', required: true, min: 0, max: 100, step: 'any' })}
-              <button type="button" className="text-btn" disabled={lines.length === 1} onClick={() => setLines(lines.filter((_, j) => j !== i))}>Remove</button>
-            </div>
-          ))}
-          <button type="button" className="secondary-btn" onClick={() => setLines([...lines, emptyLine()])}>Add item</button>
-          <div className="inv-sum">
-            <p>Taxable value: {money(sum.taxable)}</p>
-            <p>GST: {money(sum.tax)}</p>
-            <h2>Total: {money(sum.total)}</h2>
-            <button type="submit" className="primary-btn">Save invoice</button>
-          </div>
-        </form>
-      )}
-      <div className="sa-card stock-scroll">
-        <h3>Invoices</h3>
-        {invoices.length === 0 ? <p>No invoices yet.</p> : (
-          <table className="perm">
-            <thead><tr>{['Invoice', 'Date', 'Customer', 'Amount', 'Status', 'Actions'].map((h) => <th key={h}>{h}</th>)}</tr></thead>
-            <tbody>
-              {invoices.map((rows) => (
-                <tr key={rows[0].order}>
-                  <td>{rows[0].order}</td><td>{rows[0].date}</td><td>{rows[0].retailer}</td>
-                  <td>{money(rows.reduce((n, r) => n + (Number(r.total) || 0), 0))}</td><td>{rows[0].status}</td>
-                  <td>
-                    <button type="button" className="text-btn" onClick={() => printBill(rows, { name: p.business, ...seller })}>Print</button>
-                    {p.canCreate && rows[0].status === 'Pending' && <button type="button" className="text-btn" onClick={() => change(rows, 'Paid')}>Mark paid</button>}
-                    {p.canDelete && <button type="button" className="text-btn" onClick={() => change(rows)}>Delete</button>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+    <div className="billing-page">
+      <div className="billing-heading">
+        <div>
+          <span className="billing-eyebrow">SALES MANAGEMENT</span>
+          <h1>{editingOrderId ? 'Edit Sales Order' : 'Create Sales Order'}</h1>
+          <p>Create and manage sales orders using your actual customer and inventory records.</p>
+        </div>
+        <button className="btn btn-light" onClick={resetForm}>+ New Order</button>
       </div>
-    </>
+
+      {message && <div className={`billing-message ${messageType}`}><span>{message}</span><button onClick={() => setMessage('')}>×</button></div>}
+
+      <section className="billing-section">
+        <div className="section-heading"><span className="section-number">01</span><div><h2>Business Details</h2><p>Seller / distributor information</p></div></div>
+        <div className="business-details-grid"><div><label>Business Name</label><strong>{business || 'Business profile not configured'}</strong></div><div><label>Business ID</label><strong>{businessKey || text(stamp?.businessId) || '—'}</strong></div></div>
+      </section>
+
+      <section className="billing-section">
+        <div className="section-heading"><span className="section-number">02</span><div><h2>Customer / Business Partner</h2><p>Select a registered retailer, contractor, architect or broker</p></div></div>
+        <div className="billing-form-grid">
+          <div className="form-field">
+            <label>Search Business Partner *</label>
+            <input value={partnerSearch} onChange={(event) => { setPartnerSearch(event.target.value); setSelectedPartnerId(''); setReferralCode(''); }} placeholder="Search by name, type, mobile or city" />
+            {partnerSearch && !selectedPartner && <div className="partner-results">
+              {filteredPartners.map((partner) => <button type="button" key={partner.id} onClick={() => { setSelectedPartnerId(partner.id); setPartnerSearch(partner.name); setReferralCode(partner.referralCode || ''); }}><strong>{partner.name}</strong><span>{partner.type} · {partner.city || '—'} · {partner.phone || '—'}</span></button>)}
+              {!filteredPartners.length && <div className="partner-empty-state"><p>No matching customer found in this business.</p>{canRegister && <button type="button" className="btn btn-primary" onClick={openCustomerRegistration}>+ Add Customer / Business Partner</button>}</div>}
+            </div>}
+            {canRegister && <button type="button" className="btn btn-light" style={{ marginTop: 8 }} onClick={openCustomerRegistration}>+ Add New Customer</button>}
+            {!partners.length && <small>No customers are registered for this business yet.</small>}
+          </div>
+          <div className="form-field"><label>Order Date *</label><input type="date" value={orderDate} onChange={(event) => setOrderDate(event.target.value)} /></div>
+        </div>
+        {selectedPartner && <div className="partner-summary">
+          <div><label>Partner</label><strong>{selectedPartner.name}</strong><span>{selectedPartner.type} · {selectedPartner.city || '—'}</span></div>
+          <div><label>Mobile</label><strong>{selectedPartner.phone || '—'}</strong></div>
+          <div><label>Credit Limit</label><strong>{money(selectedPartner.creditLimit)}</strong></div>
+          <div><label>Outstanding</label><strong>{money(selectedPartner.outstanding)}</strong></div>
+          <div><label>Available Credit</label><strong>{money(availableCredit)}</strong></div>
+        </div>}
+        <div className="form-field referral-field"><label>Architect / Broker Referral Code</label><input value={referralCode} onChange={(event) => setReferralCode(event.target.value)} placeholder="Enter referral code if applicable" /><small>Use this field to record the referral responsible for the sale.</small></div>
+      </section>
+
+      <section className="billing-section">
+        <div className="section-heading"><span className="section-number">03</span><div><h2>Product & Invoice Details</h2><p>Invoice amounts are calculated from Pricing Management; GST and HSN details come from Inventory.</p></div></div>
+        <div className="product-entry-grid">
+          <div className="form-field"><label>Inventory Location *</label><select value={selectedLocation} onChange={(event) => { setSelectedLocation(event.target.value); setSelectedProductId(''); }}><option value="">Select shop / godown</option>{inventoryLocations.map((name) => <option key={name} value={name}>{name}</option>)}</select></div>
+          <div className="form-field product-select"><label>Inventory Product *</label><select value={selectedProductId} onChange={(event) => handleProductChange(event.target.value)}><option value="">Select product from inventory</option>{inventoryProducts.map((product) => <option key={product.id} value={String(product.id)}>{product.name} — {product.brand || 'No brand'} ({product.stock} {product.unit})</option>)}</select></div>
+          <div className="form-field"><label>Quantity *</label><input type="number" min="0.001" step="0.001" max={selectedProduct ? selectedProduct.stock + getEditingReturnQuantity(selectedProduct.inventoryId) : undefined} value={quantity} placeholder="Enter quantity" onChange={(event) => setQuantity(event.target.value === '' ? '' : Number(event.target.value))} /></div>
+          <div className="form-field"><label>Unit</label><input value={selectedProduct?.unit || ''} readOnly placeholder="Auto-filled from inventory" /></div>
+          <div className="form-field"><label>GST (%)</label><input value={selectedProduct && selectedProduct.gstRate > 0 ? `${selectedProduct.gstRate}%` : ''} readOnly placeholder="GST not configured in inventory" /></div>
+          <button className="btn btn-primary add-product-btn" onClick={addItem}>+ Add Product</button>
+        </div>
+
+        {selectedProduct && <div className="product-info-strip">
+          <span><b>Product:</b> {selectedProduct.name}</span><span><b>Brand:</b> {selectedProduct.brand || '—'}</span><span><b>Category:</b> {selectedProduct.category || '—'}</span><span><b>Specification / Code:</b> {selectedProduct.specification || '—'}</span><span><b>Location:</b> {selectedProduct.location || 'Unassigned'}</span><span><b>Available Stock:</b> {selectedProduct.stock} {selectedProduct.unit}</span><span><b>HSN/SAC:</b> {selectedProduct.hsnCode || '—'}</span><span><b>GST:</b> {selectedProduct.gstRate > 0 ? `${selectedProduct.gstRate}%` : 'Not configured'}</span>
+        </div>}
+
+        {!selectedLocation && <p className="empty-table">Select an inventory location to view its products.</p>}
+        {selectedLocation && !inventoryProducts.length && <p className="empty-table">No available inventory products found at this location. Check that Inventory records have the correct business and location.</p>}
+
+        <div className="billing-table-wrap"><table className="billing-table"><thead><tr><th>Product details</th><th>Category</th><th>Brand</th><th>Location</th><th>Quantity</th><th>GST</th><th>Invoice amount</th><th></th></tr></thead><tbody>
+          {items.map((item, index) => <tr key={`${item.inventoryId}-${index}`}><td>{item.productName}</td><td>{item.category}</td><td>{item.brand}</td><td>{item.location || '—'}</td><td>{item.quantity} {item.unit}</td><td>{item.gstRate > 0 ? `${item.gstRate}%` : '—'}</td><td>{money(item.quantity * item.rate * (1 + item.gstRate / 100))}</td><td><button className="remove-btn" onClick={() => removeItem(index)} aria-label="Remove product">Remove</button></td></tr>)}
+          {!items.length && <tr><td colSpan={8} className="empty-table">No products added. Select an inventory product above to begin.</td></tr>}
+        </tbody></table></div>
+      </section>
+
+      <section className="billing-bottom-grid">
+        <div className="billing-section"><div className="section-heading"><span className="section-number">04</span><div><h2>Validation</h2><p>Checks before order approval</p></div></div><div className="validation-list">
+          <div><span>Product price configuration</span><strong className={items.every((item) => item.rate > 0) ? 'valid' : 'invalid'}>{items.length && items.every((item) => item.rate > 0) ? 'Passed' : 'Pending'}</strong></div>
+          <div><span>Inventory availability</span><strong className={stockValid ? 'valid' : 'invalid'}>{stockValid ? 'Passed' : 'Failed'}</strong></div>
+          <div><span>Partner credit availability</span><strong className={creditValid ? 'valid' : 'invalid'}>{creditValid ? 'Passed' : 'Failed'}</strong></div>
+        </div></div>
+        <div className="billing-section order-summary"><div className="section-heading"><span className="section-number">05</span><div><h2>Order Summary</h2><p>Sales order value</p></div></div>
+          <div className="summary-row"><span>Product lines</span><strong>{items.length}</strong></div><div className="summary-row"><span>Taxable amount</span><strong>{money(taxableTotal)}</strong></div><div className="summary-row"><span>GST</span><strong>{money(gstTotal)}</strong></div><div className="summary-total"><span>Invoice Total</span><strong>{money(grandTotal)}</strong></div><div className="form-field invoice-note-field"><label>Custom invoice note</label><input value={invoiceNote} onChange={(event) => setInvoiceNote(event.target.value)} placeholder="Add delivery terms, remarks or payment note" /></div><p className="summary-note">GST is calculated using each product's GST percentage saved in Inventory.</p><button className="btn btn-primary save-order-btn" onClick={saveOrder} disabled={!canCreate && !editingOrderId}>{editingOrderId ? 'Update Sales Order' : 'Create Sales Order'}</button>
+        </div>
+      </section>
+
+      <section className="billing-section orders-section"><div className="section-heading"><span className="section-number">06</span><div><h2>Sales Order Management</h2><p>Orders are saved in ERP records; stock is adjusted through the inventory service.</p></div></div>
+        <div className="billing-table-wrap"><table className="billing-table"><thead><tr><th>Order ID</th><th>Date</th><th>Business Partner</th><th>Referral</th><th>Order Value</th><th>Items</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+          {orderGroups.map((order) => <tr key={order.id}><td><strong>{order.id}</strong></td><td>{order.date}</td><td>{order.partnerName}</td><td>{order.referralCode || '—'}</td><td>{money(order.total)}</td><td>{order.items.length}</td><td><span className={`status-pill ${order.status.toLowerCase().replaceAll(' ', '-')}`}>{order.status}</span></td><td><div className="order-actions">
+            <button onClick={() => printOrder(order)}>Print</button>
+            {['Approved', 'Pending', 'Confirmed'].includes(order.status) && <><button onClick={() => editOrder(order)}>Edit</button><button onClick={() => dispatchOrder(order)}>Dispatch</button><button className="danger-link" onClick={() => updateOrderStatus(order.id, 'Cancelled')}>Cancel</button></>}
+            {order.status === 'Dispatched' && <button onClick={() => markDelivered(order.id)}>Mark Delivered</button>}
+          </div></td></tr>)}
+          {!orderGroups.length && <tr><td colSpan={8} className="empty-table">No sales orders created yet.</td></tr>}
+        </tbody></table></div>
+      </section>
+    </div>
   );
 }

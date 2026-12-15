@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
 import { UserPlus } from 'lucide-react';
 import { formatAddress } from '../services/partners';
 
@@ -12,60 +19,181 @@ type Props = {
   canRegister: boolean;
 };
 
-const hay = (c: Row) => [c.name, c.gstNumber, c.phone, c.city, c.contactPerson].map((v) => String(v ?? '').toLowerCase());
+const getSearchValues = (customer: Row) => [
+  customer.name,
+  customer.gstNumber,
+  customer.phone,
+  customer.city,
+  customer.contactPerson,
+  customer.email,
+  customer.pan,
+  customer.state,
+  customer.address,
+]
+  .map((value) => String(value ?? '').toLowerCase());
 
-export default function CustomerPicker({ customers, selected, onSelect, onRegister, canRegister }: Props) {
+export default function CustomerPicker({
+  customers,
+  selected,
+  onSelect,
+  onRegister,
+  canRegister,
+}: Props) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+
   const box = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
 
   const matches = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return q ? customers.filter((c) => hay(c).some((v) => v.includes(q))) : customers;
+    const search = query.trim().toLowerCase();
+
+    if (!search) {
+      return customers;
+    }
+
+    return customers.filter((customer) =>
+      getSearchValues(customer).some((value) => value.includes(search))
+    );
   }, [customers, query]);
 
+  const registerIndex = matches.length;
+  const maxIndex = matches.length - 1 + (canRegister ? 1 : 0);
+
   useEffect(() => {
-    const close = (e: MouseEvent) => {
-      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+    const closeDropdown = (event: MouseEvent) => {
+      if (
+        box.current &&
+        !box.current.contains(event.target as Node)
+      ) {
+        setOpen(false);
+      }
     };
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
+
+    document.addEventListener('mousedown', closeDropdown);
+
+    return () => {
+      document.removeEventListener('mousedown', closeDropdown);
+    };
   }, []);
 
-  const pick = (c: Row) => {
-    onSelect(c);
+  useEffect(() => {
+    if (!selected && open) {
+      input.current?.focus();
+    }
+  }, [selected, open]);
+
+  const pickCustomer = (customer: Row) => {
+    onSelect(customer);
     setQuery('');
+    setOpen(false);
+    setActive(0);
+  };
+
+  const changeCustomer = () => {
+    onSelect(null);
+    setQuery('');
+    setActive(0);
+    setOpen(true);
+  };
+
+  const handleTyping = (value: string) => {
+    const search = value.trim().toLowerCase();
+
+    const exactMatches = search
+      ? customers.filter(
+          (customer) =>
+            String(customer.name ?? '').trim().toLowerCase() === search
+        )
+      : [];
+
+    if (exactMatches.length === 1) {
+      pickCustomer(exactMatches[0]);
+      return;
+    }
+
+    setQuery(value);
+    setOpen(true);
+    setActive(0);
+  };
+
+  const handleRegister = () => {
+    const name = query.trim();
+
+    if (!canRegister) {
+      return;
+    }
+
+    onRegister(name);
     setOpen(false);
   };
 
-  // The last option in the list is always "Register new customer"
-  const registerIndex = matches.length;
-  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
+  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+
       setOpen(true);
-      setActive(Math.max(0, Math.min(active + 1, canRegister ? registerIndex : registerIndex - 1)));
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setActive(Math.max(active - 1, 0));
-    } else if (e.key === 'Enter' && open) {
-      e.preventDefault();
-      if (active < matches.length) pick(matches[active]);
-      else if (canRegister) onRegister(query.trim());
-    } else if (e.key === 'Escape') {
+      setActive((current) =>
+        Math.min(current + 1, Math.max(0, maxIndex))
+      );
+
+      return;
+    }
+
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+
+      setActive((current) => Math.max(current - 1, 0));
+
+      return;
+    }
+
+    if (event.key === 'Enter' && open) {
+      event.preventDefault();
+
+      if (active < matches.length && matches[active]) {
+        pickCustomer(matches[active]);
+        return;
+      }
+
+      if (canRegister && active === registerIndex) {
+        handleRegister();
+      }
+
+      return;
+    }
+
+    if (event.key === 'Escape') {
       setOpen(false);
+      return;
     }
   };
 
   if (selected) {
     return (
       <div className="cp-selected">
-        <div>
+        <div className="cp-selected-info">
           <b>{selected.name}</b>
-          <small>{[selected.type, selected.city].filter(Boolean).join(' · ')}</small>
+
+          <small>
+            {[
+              selected.type,
+              selected.city,
+              selected.state,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </small>
         </div>
-        <button type="button" className="secondary-btn compact" onClick={() => onSelect(null)}>Change customer</button>
+
+        <button
+          type="button"
+          className="secondary-btn compact"
+          onClick={changeCustomer}
+        >
+          Change customer
+        </button>
       </div>
     );
   }
@@ -73,60 +201,97 @@ export default function CustomerPicker({ customers, selected, onSelect, onRegist
   return (
     <div className="cp" ref={box}>
       <input
+        ref={input}
         id="cp-input"
+        type="text"
         required
         role="combobox"
         aria-expanded={open}
         aria-controls="cp-list"
         aria-autocomplete="list"
-        aria-activedescendant={open ? `cp-opt-${active}` : undefined}
+        aria-activedescendant={
+          open &&
+          (active < matches.length || canRegister)
+            ? `cp-opt-${active}`
+            : undefined
+        }
         autoComplete="off"
-        placeholder="Search by name, GST number, mobile or city"
+        placeholder="Search customer by name, GSTIN or mobile"
         value={query}
         onFocus={() => setOpen(true)}
-        onChange={(e) => { setQuery(e.target.value); setOpen(true); setActive(0); }}
-        onKeyDown={onKey}
+        onChange={(event) => handleTyping(event.target.value)}
+        onKeyDown={handleKeyDown}
       />
+
       {open && (
-        <ul id="cp-list" role="listbox" className="cp-list">
+        <ul
+          id="cp-list"
+          role="listbox"
+          className="cp-list"
+        >
           {matches.length === 0 && (
             <li className="cp-empty">
-              {customers.length === 0 ? 'No customers registered yet.' : <>No customer found for “{query.trim()}”.</>}
+              {customers.length === 0
+                ? 'No customers registered yet.'
+                : `No customer found for "${query.trim()}".`}
             </li>
           )}
-          {matches.map((c, i) => (
+
+          {matches.map((customer, index) => (
             <li
-              key={c.id}
-              id={`cp-opt-${i}`}
+              key={customer.id}
+              id={`cp-opt-${index}`}
               role="option"
-              aria-selected={i === active}
-              className={i === active ? 'on' : ''}
-              onMouseEnter={() => setActive(i)}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => pick(c)}
+              aria-selected={index === active}
+              className={index === active ? 'on' : ''}
+              onMouseEnter={() => setActive(index)}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => pickCustomer(customer)}
             >
-              <b>{c.name}</b>
-              <small>{[c.gstNumber || 'No GST number', c.city, c.phone].filter(Boolean).join(' · ')}</small>
+              <b>{customer.name}</b>
+
+              <small>
+                {[
+                  customer.gstNumber || 'No GST number',
+                  customer.city,
+                  customer.phone,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </small>
             </li>
           ))}
+
           {canRegister ? (
             <li
               id={`cp-opt-${registerIndex}`}
               role="option"
               aria-selected={active === registerIndex}
-              className={`cp-register ${active === registerIndex ? 'on' : ''}`}
+              className={`cp-register ${
+                active === registerIndex ? 'on' : ''
+              }`}
               onMouseEnter={() => setActive(registerIndex)}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => onRegister(query.trim())}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={handleRegister}
             >
               <UserPlus size={20} />
+
               <span>
-                <b>{query.trim() ? <>Register “{query.trim()}” as a new customer</> : 'Register new customer'}</b>
-                <small>Opens the customer form, then brings you back to this invoice</small>
+                <b>
+                  {query.trim()
+                    ? `Register "${query.trim()}" as a new customer`
+                    : 'Register new customer'}
+                </b>
+
+                <small>
+                  Not registered? Open the customer registration page.
+                </small>
               </span>
             </li>
           ) : (
-            <li className="cp-empty">Customer not listed? Ask your administrator to register them.</li>
+            <li className="cp-empty">
+              Customer not listed? Ask your administrator to register them.
+            </li>
           )}
         </ul>
       )}
@@ -134,19 +299,29 @@ export default function CustomerPicker({ customers, selected, onSelect, onRegist
   );
 }
 
-export function CustomerDetails({ customer }: { customer: Row }) {
+export function CustomerDetails({
+  customer,
+}: {
+  customer: Row;
+}) {
   const items: [string, string][] = [
     ['GST number', customer.gstNumber || 'Unregistered'],
-    ['PAN number', customer.pan],
-    ['Contact person', customer.contactPerson],
-    ['Mobile number', customer.phone],
-    ['Email', customer.email],
-    ['Address', formatAddress(customer)],
+    ['PAN number', customer.pan || '—'],
+    ['Contact person', customer.contactPerson || '—'],
+    ['Mobile number', customer.phone || '—'],
+    ['Email', customer.email || '—'],
+    ['City', customer.city || '—'],
+    ['State', customer.state || '—'],
+    ['Address', formatAddress(customer) || '—'],
   ];
+
   return (
     <dl className="cp-details">
-      {items.filter(([, v]) => v).map(([label, value]) => (
-        <div key={label} className={label === 'Address' ? 'wide' : ''}>
+      {items.map(([label, value]) => (
+        <div
+          key={label}
+          className={label === 'Address' ? 'wide' : ''}
+        >
           <dt>{label}</dt>
           <dd>{value}</dd>
         </div>

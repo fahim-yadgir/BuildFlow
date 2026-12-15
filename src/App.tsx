@@ -1,5 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { portal, portalOf } from './auth/portal';
+import { limitReached } from './pages/superadmin/subscription';
+
 import {
   LayoutDashboard,
   Package,
@@ -16,7 +19,6 @@ import {
   Sun,
   Moon,
   ChevronDown,
-  Ellipsis,
   Plus,
   Download,
   Filter,
@@ -77,6 +79,7 @@ const NUMERIC_FIELDS = new Set([
   'quantity',
   'bags',
   'stock',
+  'gstRate',
   'items',
   'ordered',
   'dispatched',
@@ -133,7 +136,7 @@ const STATUS_OPTIONS: Record<string, string[]> = {
 
 const SCHEMA: Record<string, string[]> = {
   Procurement: ['reference', 'date', 'supplier', 'product', 'brand', 'unit', 'quantity', 'rate', 'total', 'status'],
-  Inventory: ['product', 'brand', 'category', 'unit', 'quantity', 'price', 'status'],
+  Inventory: ['product', 'brand', 'category', 'hsnCode', 'gstRate', 'unit', 'quantity', 'price', 'status'],
   'Sales Orders': ['order', 'date', 'retailer', 'product', 'quantity', 'rate', 'total', 'status'],
   'Dispatch Tracking': ['reference', 'date', 'order', 'retailer', 'deliveryAddress', 'ordered', 'delivered', 'driver', 'status'],
   Shops: ['name', 'address', 'city', 'phone', 'manager', 'status'],
@@ -146,13 +149,14 @@ const SCHEMA: Record<string, string[]> = {
 const TABLE_COLUMNS: Record<string, string[]> = {
   'Business Partners': ['name', 'type', 'phone', 'gstNumber', 'city', 'creditLimit', 'outstanding', 'status'],
 };
+const INVENTORY_LABELS: Record<string, string> = { hsnCode: 'HSN / SAC code', gstRate: 'GST rate (%)', price: 'Inventory unit cost' };
 const PARTNER_LABELS: Record<string, string> = {
   name: 'Customer / business name', contactPerson: 'Contact person', phone: 'Mobile number', email: 'Email',
   gstNumber: 'GST number (GSTIN)', pan: 'PAN number', address: 'Address', city: 'City', state: 'State', pincode: 'Pincode',
   creditLimit: 'Credit limit', outstanding: 'Outstanding',
 };
 const labelOf = (title: string, k: string) =>
-  (title === 'Business Partners' && PARTNER_LABELS[k]) || COLUMN_LABELS[k] || k.replace(/([A-Z])/g, ' $1');
+  (title === 'Business Partners' && PARTNER_LABELS[k]) || (title === 'Inventory' && INVENTORY_LABELS[k]) || COLUMN_LABELS[k] || k.replace(/([A-Z])/g, ' $1');
 const OPTIONAL_FIELDS: Record<string, string[]> = {
   '*': ['email', 'phone'],
   'Business Partners': ['email', 'phone', 'contactPerson', 'gstNumber', 'pan', 'pincode', 'creditLimit', 'outstanding'],
@@ -161,6 +165,8 @@ const isOptional = (title: string, k: string) => (OPTIONAL_FIELDS[title] ?? OPTI
 const WIDE_FIELDS = ['address'];
 const FIELD_PROPS: Record<string, Record<string, any>> = {
   gstNumber: { maxLength: 15, placeholder: '27ABCDE1234F1Z5' },
+  hsnCode: { maxLength: 8, placeholder: 'Enter HSN / SAC code' },
+  gstRate: { placeholder: 'Enter GST percentage (e.g. 5, 12, 18, 28)' },
   pan: { maxLength: 10, placeholder: 'ABCDE1234F' },
   pincode: { maxLength: 6, inputMode: 'numeric', placeholder: '421301' },
 };
@@ -225,7 +231,6 @@ function App() {
   const [dark, setDark] = useState(() => localStorage.getItem('alq_theme') === 'dark');
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
   const [records, setRecords] = useState<Record<string, Row[]>>(() => {
     try {
       return { ...initialRecords, ...JSON.parse(localStorage.getItem('alq_records') || '{}') };
@@ -261,6 +266,14 @@ function App() {
     };
   }, []);
 
+  // Someone signed in on the plain address is moved to their own portal address
+  useEffect(() => {
+    if (logged && account && !portal) window.location.replace(`/${portalOf(account.role)}${location.pathname}`);
+  }, [logged, account?.role]);
+
+  // A portal address opens only for the matching kind of account
+  const signedInHere = logged && !!account && (!portal || portalOf(account.role) === portal);
+
   const notify = (msg: string) => {
     setToast(msg);
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
@@ -289,7 +302,7 @@ function App() {
     .filter((group) => group.items.length > 0);
 
   const pathOf = (name: string) => navGroups.flatMap((g) => g.items).find((i) => i[0] === name)?.[1] || '/';
-  // The admin sidebar shows five main items; everything else sits under "More"
+  // The admin sidebar and mobile menu list every item separately
   const adminMain: [string, string][] = [
     ['Dashboard', '/'], ['My Shops', pathOf('Shops')], ['Bills', pathOf('Sales Orders')],
     ['My Godowns', pathOf('Godowns')], ['Staff', pathOf('User Management')],
@@ -299,8 +312,7 @@ function App() {
     ['Customers', pathOf('Business Partners')], ['Profile', '/profile'],
   ];
   const isAdminMenu = role === 'Administrator';
-  const moreActive = adminMore.some(([, path]) => path === location.pathname);
-  const menu = isAdminMenu ? [{ title: 'ADMIN', items: adminMain }] : permittedNavGroups;
+  const menu = isAdminMenu ? [{ title: 'ADMIN', items: [...adminMain, ...adminMore] }] : permittedNavGroups;
   const hasRouteAccess = canAccessRoute(role, currentPath);
   // Each client (admin) sees only the records of their own business
   const signedIn = (records['User Management'] || []).find((u) => String(u.id) === localStorage.getItem('alq_email'));
@@ -329,7 +341,7 @@ function App() {
 
   const users = records['User Management'] || [];
   const me = users.find((u) => String(u.id) === localStorage.getItem('alq_email'));
-  if (logged && me?.role === 'Super Admin') {
+  if (signedInHere && me?.role === 'Super Admin') {
     return (
       <div data-theme={dark ? 'dark' : 'light'}>
         <SuperAdmin
@@ -352,7 +364,7 @@ function App() {
 
   return (
     <div data-theme={dark ? 'dark' : 'light'} className="app-shell">
-      {!logged ? (
+      {!signedInHere ? (
         <Login
           users={records['User Management'] || []}
           onSetup={(user) => {
@@ -413,37 +425,6 @@ function App() {
                   ))}
                 </section>
               ))}
-              {isAdminMenu && (
-                <section className="nav-group">
-                  <button
-                    type="button"
-                    className={`nav-link more-toggle ${moreActive && !moreOpen ? 'active' : ''}`}
-                    title="More"
-                    aria-expanded={moreOpen || moreActive}
-                    onClick={() => setMoreOpen(!(moreOpen || moreActive))}
-                  >
-                    <Ellipsis size={17} />
-                    {!collapsed && <span>More</span>}
-                    {!collapsed && <ChevronDown size={16} className={`more-chevron ${moreOpen || moreActive ? 'open' : ''}`} />}
-                  </button>
-                  {(moreOpen || moreActive) &&
-                    adminMore.map(([label, path]) => (
-                      <button
-                        type="button"
-                        key={path}
-                        className={`nav-link more-item ${location.pathname === path ? 'active' : ''}`}
-                        title={label}
-                        onClick={() => {
-                          navigate(path);
-                          setMobileMenu(false);
-                        }}
-                      >
-                        {iconFor(label)}
-                        {!collapsed && <span>{label}</span>}
-                      </button>
-                    ))}
-                </section>
-              )}
             </div>
             {!collapsed && (
               <div className="sidebar-foot">
@@ -559,27 +540,62 @@ function App() {
                   }
                 />
               ) : title === 'Sales Orders' ? (
-                <Billing
-                  bills={scopedPageRecords}
-                  allBills={(records['Sales Orders'] || []).filter((r) => r.businessId === businessId)}
-                  stock={businessStock}
-                  locations={locationOptions}
-                  customers={(records['Business Partners'] || []).filter((r) => r.businessId === businessId && !['Supplier', 'Transporter'].includes(r.type) && r.status !== 'Inactive')}
-                  canRegister={canPerformAction(role, 'create', 'Business Partners') && canAccessRoute(role, '/partners')}
-                  business={(records['User Management'] || []).find((u) => u.id === businessId)?.businessName || ''}
-                  businessKey={String(businessId)}
-                  stamp={{ businessId, ownerEmail: signedIn?.email || signedIn?.phone, createdBy: signedIn?.name, salesRep: signedIn?.name }}
-                  canCreate={canPerformAction(role, 'create', 'Sales Orders')}
-                  canDelete={canPerformAction(role, 'delete', 'Sales Orders')}
-                  notify={notify}
-                  onSave={(stock, bills) =>
-                    save({
-                      ...records,
-                      Inventory: [...(records.Inventory || []).filter((r) => r.businessId !== businessId), ...stock],
-                      'Sales Orders': [...(records['Sales Orders'] || []).filter((r) => r.businessId !== businessId), ...bills],
-                    })
-                  }
-                />
+                
+<Billing
+  bills={scopedPageRecords}
+  allBills={(records['Sales Orders'] || []).filter(
+    (r) => r.businessId === businessId
+  )}
+  stock={businessStock}
+  locations={locationOptions}
+  products={(records.Products || []).filter((r) => r.status !== 'Inactive' && (!r.businessId || r.businessId === businessId))}
+  pricing={(records['Pricing Management'] || []).filter(
+    (r) => !r.businessId || r.businessId === businessId
+  )}
+  customers={(records['Business Partners'] || []).filter(
+    (r) =>
+      r.businessId === businessId &&
+      !['Supplier', 'Transporter'].includes(String(r.type || '')) &&
+      r.status !== 'Inactive'
+  )}
+  canRegister={
+    canPerformAction(role, 'create', 'Business Partners') &&
+    canAccessRoute(role, '/partners')
+  }
+  business={
+    (records['User Management'] || []).find(
+      (u) => u.id === businessId
+    )?.businessName || ''
+  }
+  businessKey={String(businessId)}
+  stamp={{
+    businessId,
+    ownerEmail: signedIn?.email || signedIn?.phone,
+    createdBy: signedIn?.name,
+    salesRep: signedIn?.name,
+  }}
+  canCreate={canPerformAction(role, 'create', 'Sales Orders')}
+  canDelete={canPerformAction(role, 'delete', 'Sales Orders')}
+  notify={notify}
+  onSave={(stock, bills) =>
+    save({
+      ...records,
+      Inventory: [
+        ...(records.Inventory || []).filter(
+          (r) => r.businessId !== businessId
+        ),
+        ...stock,
+      ],
+      'Sales Orders': [
+        ...(records['Sales Orders'] || []).filter(
+          (r) => r.businessId !== businessId
+        ),
+        ...bills,
+      ],
+    })
+  }
+/>
+
               ) : currentPath === '/profile' ? (
                 <>
                   <ProfilePage role={role} />
@@ -614,6 +630,16 @@ function App() {
                   allRows={records[title] || []}
                   siblings={view[title] || []}
                   role={role}
+                  planLimit={
+                    signedIn && (title === 'Shops' || title === 'Godowns')
+                      ? limitReached(
+                          (records['User Management'] || []).find((u) => u.id === businessId) ?? signedIn,
+                          title,
+                          (records.Shops || []).filter((r) => r.businessId === businessId).length,
+                          (records.Godowns || []).filter((r) => r.businessId === businessId).length,
+                        )
+                      : ''
+                  }
                   onSave={(rows, message) => {
                     const shown = new Set(scopedPageRecords.map((r) => r.id));
                     const hidden = (records[title] || []).filter((r) => !shown.has(r.id));
@@ -1053,8 +1079,10 @@ function DataPage({
   role,
   onSave,
   notify,
+  planLimit,
 }: {
   title: string;
+  planLimit: string;
   rows: Row[];
   allRows: Row[];
   siblings: Row[];
@@ -1100,6 +1128,7 @@ function DataPage({
       notify('Your role does not permit creating records');
       return;
     }
+    if (!row && planLimit) return notify(planLimit);
     setEditing(row || null);
     const defaults = Object.fromEntries(
       formKeys.flatMap((k) => (optionsFor(title, k, role) ? [[k, optionsFor(title, k, role)![0]]] : []))
@@ -1135,6 +1164,7 @@ function DataPage({
   };
 
   const submit = async () => {
+    if (!editing && planLimit) return notify(planLimit);
     if (!Object.values(form).some((v) => String(v ?? '').trim())) {
       notify('Please enter record details');
       return;
@@ -1313,8 +1343,9 @@ function DataPage({
               <Download size={16} /> Export PDF
             </button>
           )}
+          {canCreate && planLimit && <span className="readonly-badge">{planLimit}</span>}
           {canCreate && (
-            <button type="button" className="primary-btn" onClick={() => open()}>
+            <button type="button" className="primary-btn" disabled={!!planLimit} title={planLimit} onClick={() => open()}>
               <Plus size={17} /> Add {title.replace(/s$/, '').replace('Management', 'entry')}
             </button>
           )}
@@ -1491,7 +1522,7 @@ function DataPage({
                     ) : (
                       <input required={required} autoFocus={i === 0} value={form[k] ?? ''} onChange={(e) => set(e.target.value)}
                         type={k === 'password' ? 'password' : NUMERIC_FIELDS.has(k) ? 'number' : k === 'date' ? 'date' : k === 'email' ? 'email' : k === 'phone' ? 'tel' : 'text'}
-                        step="any" min={0} {...(title === 'Business Partners' ? FIELD_PROPS[k] : {})} />
+                        step="any" min={0} {...((title === 'Business Partners' || title === 'Inventory') ? FIELD_PROPS[k] : {})} />
                     )}
                   </label>
                 );
