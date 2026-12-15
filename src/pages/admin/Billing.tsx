@@ -178,6 +178,8 @@ export default function Billing({
   const [quantity, setQuantity] = useState<number | ''>('');
   const [invoiceNote, setInvoiceNote] = useState('');
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
+  const [screen, setScreen] = useState<'list' | 'form'>('list');
+  const [invoiceSearch, setInvoiceSearch] = useState('');
   const [message, setMessage] = useState('');
   const [messageType, setMessageType] = useState<'success' | 'error'>('success');
 
@@ -373,7 +375,7 @@ export default function Billing({
   };
 
   const saveOrder = () => {
-    if (!canCreate && !editingOrderId) return showMessage('Your role does not permit creating sales orders.', 'error');
+    if (!canCreate && !editingOrderId) return showMessage('Your role does not permit creating invoices.', 'error');
     if (!selectedPartner) return showMessage('Please select a customer / business partner.', 'error');
     if (!items.length) return showMessage('Add at least one product.', 'error');
     if (items.some((item) => !(item.rate > 0))) return showMessage('Selling price is missing in Pricing Management for one or more products.', 'error');
@@ -418,8 +420,9 @@ export default function Billing({
     }));
 
     if (commitOrderRows(nextRows, orderId)) {
-      showMessage(editingOrderId ? 'Sales order updated and inventory recalculated.' : 'Sales order created and inventory updated.');
+      showMessage(editingOrderId ? 'Invoice updated and inventory recalculated.' : 'Invoice created and inventory updated.');
       resetForm();
+      setScreen('list');
     }
   };
 
@@ -429,6 +432,7 @@ export default function Billing({
     }
     if (!order.items.length) return showMessage('This older sales order has no item-level inventory details and cannot be edited here.', 'error');
     setEditingOrderId(order.id);
+    setScreen('form');
     setSelectedPartnerId(order.partnerId);
     setPartnerSearch(order.partnerName);
     setReferralCode(order.referralCode);
@@ -490,14 +494,44 @@ export default function Billing({
       <div className="billing-heading">
         <div>
           <span className="billing-eyebrow">SALES MANAGEMENT</span>
-          <h1>{editingOrderId ? 'Edit Sales Order' : 'Create Sales Order'}</h1>
-          <p>Create and manage sales orders using your actual customer and inventory records.</p>
+          <h1>{screen === 'list' ? 'Sales Invoices' : editingOrderId ? 'Edit Invoice / Bill' : 'Create Invoice / Bill'}</h1>
+          <p>{screen === 'list' ? 'View, print and manage customer invoices.' : 'Create a customer invoice using registered parties and available inventory.'}</p>
         </div>
-        <button className="btn btn-light" onClick={resetForm}>+ New Order</button>
+        {screen === 'list' ? (
+          <button className="btn btn-primary" disabled={!canCreate} onClick={() => { resetForm(); setScreen('form'); }}>+ Create Bill</button>
+        ) : (
+          <button className="btn btn-light" onClick={() => { resetForm(); setScreen('list'); }}>Back to Invoices</button>
+        )}
       </div>
 
       {message && <div className={`billing-message ${messageType}`}><span>{message}</span><button onClick={() => setMessage('')}>×</button></div>}
 
+      {screen === 'list' ? (
+        <>
+          <section className="invoice-kpi-grid">
+            <div className="invoice-kpi"><span>Total invoices</span><strong>{orderGroups.length}</strong></div>
+            <div className="invoice-kpi"><span>Total value</span><strong>{money(orderGroups.reduce((sum, order) => sum + order.total, 0))}</strong></div>
+            <div className="invoice-kpi"><span>Pending</span><strong>{orderGroups.filter((order) => ['Pending', 'Confirmed', 'Approved'].includes(order.status)).length}</strong></div>
+            <div className="invoice-kpi"><span>Delivered</span><strong>{orderGroups.filter((order) => order.status === 'Delivered').length}</strong></div>
+          </section>
+          <section className="billing-section orders-section">
+            <div className="section-heading"><span className="section-number">01</span><div><h2>Invoice / Bill Register</h2><p>All customer invoices recorded in this business.</p></div></div>
+            <div className="invoice-list-toolbar">
+              <input value={invoiceSearch} onChange={(event) => setInvoiceSearch(event.target.value)} placeholder="Search invoice, customer or status" aria-label="Search invoices" />
+              <span>{orderGroups.filter((order) => `${order.id} ${order.partnerName} ${order.status}`.toLowerCase().includes(invoiceSearch.toLowerCase())).length} invoices</span>
+            </div>
+            <div className="billing-table-wrap"><table className="billing-table"><thead><tr><th>Invoice No.</th><th>Date</th><th>Customer</th><th>Amount</th><th>Items</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+              {orderGroups.filter((order) => `${order.id} ${order.partnerName} ${order.status}`.toLowerCase().includes(invoiceSearch.toLowerCase())).map((order) => <tr key={order.id}><td><strong>{order.id}</strong></td><td>{order.date}</td><td>{order.partnerName}</td><td>{money(order.total)}</td><td>{order.items.length}</td><td><span className={`status-pill ${order.status.toLowerCase().replaceAll(' ', '-')}`}>{order.status}</span></td><td><div className="order-actions">
+                <button onClick={() => printOrder(order)}>Print</button>
+                {['Approved', 'Pending', 'Confirmed'].includes(order.status) && <><button onClick={() => editOrder(order)}>Edit</button><button onClick={() => dispatchOrder(order)}>Dispatch</button><button className="danger-link" onClick={() => updateOrderStatus(order.id, 'Cancelled')}>Cancel</button></>}
+                {order.status === 'Dispatched' && <button onClick={() => markDelivered(order.id)}>Mark Delivered</button>}
+              </div></td></tr>)}
+              {!orderGroups.length && <tr><td colSpan={7} className="empty-table">No invoices created yet. Select Create Bill to start.</td></tr>}
+            </tbody></table></div>
+          </section>
+        </>
+      ) : (
+        <>
       <section className="billing-section">
         <div className="section-heading"><span className="section-number">01</span><div><h2>Business Details</h2><p>Seller / distributor information</p></div></div>
         <div className="business-details-grid"><div><label>Business Name</label><strong>{business || 'Business profile not configured'}</strong></div><div><label>Business ID</label><strong>{businessKey || text(stamp?.businessId) || '—'}</strong></div></div>
@@ -559,20 +593,11 @@ export default function Billing({
           <div><span>Partner credit availability</span><strong className={creditValid ? 'valid' : 'invalid'}>{creditValid ? 'Passed' : 'Failed'}</strong></div>
         </div></div>
         <div className="billing-section order-summary"><div className="section-heading"><span className="section-number">05</span><div><h2>Order Summary</h2><p>Sales order value</p></div></div>
-          <div className="summary-row"><span>Product lines</span><strong>{items.length}</strong></div><div className="summary-row"><span>Taxable amount</span><strong>{money(taxableTotal)}</strong></div><div className="summary-row"><span>GST</span><strong>{money(gstTotal)}</strong></div><div className="summary-total"><span>Invoice Total</span><strong>{money(grandTotal)}</strong></div><div className="form-field invoice-note-field"><label>Custom invoice note</label><input value={invoiceNote} onChange={(event) => setInvoiceNote(event.target.value)} placeholder="Add delivery terms, remarks or payment note" /></div><p className="summary-note">GST is calculated using each product's GST percentage saved in Inventory.</p><button className="btn btn-primary save-order-btn" onClick={saveOrder} disabled={!canCreate && !editingOrderId}>{editingOrderId ? 'Update Sales Order' : 'Create Sales Order'}</button>
+          <div className="summary-row"><span>Product lines</span><strong>{items.length}</strong></div><div className="summary-row"><span>Taxable amount</span><strong>{money(taxableTotal)}</strong></div><div className="summary-row"><span>GST</span><strong>{money(gstTotal)}</strong></div><div className="summary-total"><span>Invoice Total</span><strong>{money(grandTotal)}</strong></div><div className="form-field invoice-note-field"><label>Custom invoice note</label><input value={invoiceNote} onChange={(event) => setInvoiceNote(event.target.value)} placeholder="Add delivery terms, remarks or payment note" /></div><p className="summary-note">GST is calculated using each product's GST percentage saved in Inventory.</p><button className="btn btn-primary save-order-btn" onClick={saveOrder} disabled={!canCreate && !editingOrderId}>{editingOrderId ? 'Update Invoice' : 'Create Invoice'}</button>
         </div>
       </section>
-
-      <section className="billing-section orders-section"><div className="section-heading"><span className="section-number">06</span><div><h2>Sales Order Management</h2><p>Orders are saved in ERP records; stock is adjusted through the inventory service.</p></div></div>
-        <div className="billing-table-wrap"><table className="billing-table"><thead><tr><th>Order ID</th><th>Date</th><th>Business Partner</th><th>Referral</th><th>Order Value</th><th>Items</th><th>Status</th><th>Actions</th></tr></thead><tbody>
-          {orderGroups.map((order) => <tr key={order.id}><td><strong>{order.id}</strong></td><td>{order.date}</td><td>{order.partnerName}</td><td>{order.referralCode || '—'}</td><td>{money(order.total)}</td><td>{order.items.length}</td><td><span className={`status-pill ${order.status.toLowerCase().replaceAll(' ', '-')}`}>{order.status}</span></td><td><div className="order-actions">
-            <button onClick={() => printOrder(order)}>Print</button>
-            {['Approved', 'Pending', 'Confirmed'].includes(order.status) && <><button onClick={() => editOrder(order)}>Edit</button><button onClick={() => dispatchOrder(order)}>Dispatch</button><button className="danger-link" onClick={() => updateOrderStatus(order.id, 'Cancelled')}>Cancel</button></>}
-            {order.status === 'Dispatched' && <button onClick={() => markDelivered(order.id)}>Mark Delivered</button>}
-          </div></td></tr>)}
-          {!orderGroups.length && <tr><td colSpan={8} className="empty-table">No sales orders created yet.</td></tr>}
-        </tbody></table></div>
-      </section>
+        </>
+      )}
     </div>
   );
 }

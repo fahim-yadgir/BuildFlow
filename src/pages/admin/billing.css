@@ -624,3 +624,69 @@
 .partner-empty-state p {
   margin: 0 0 10px;
 }
+
+
+/* Invoice register */
+.invoice-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.invoice-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+  padding: 18px;
+  background: var(--bill-card);
+  border: 1px solid var(--bill-border);
+  border-radius: 10px;
+}
+
+.invoice-kpi span {
+  color: var(--bill-muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.invoice-kpi strong {
+  color: var(--bill-text);
+  font-size: 21px;
+  overflow-wrap: anywhere;
+}
+
+.invoice-list-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 16px;
+}
+
+.invoice-list-toolbar input {
+  width: min(100%, 420px);
+}
+
+.invoice-list-toolbar span {
+  color: var(--bill-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .invoice-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .invoice-list-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .invoice-list-toolbar input {
+    width: 100%;
+    max-width: none;
+  }
+}

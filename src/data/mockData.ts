@@ -15,30 +15,31 @@ export const navGroups: Array<{
   title: string;
   items: Array<[string, string]>;
 }> = [
+  { title: 'GENERAL', items: [['Dashboard', '/']] },
+  { title: 'PARTIES', items: [['Business Partners', '/partners']] },
   {
-    title: 'GENERAL',
-    items: [
-      ['Dashboard', '/'],
-      ['My Profile', '/profile'],
-    ],
-  },
-  {
-    title: 'MASTER MANAGEMENT',
+    title: 'ITEMS',
     items: [
       ['Products', '/products'],
       ['Categories', '/categories'],
       ['Units of Measure', '/units'],
       ['Brands', '/brands'],
-      ['Business Partners', '/partners'],
       ['Pricing Management', '/pricing'],
     ],
   },
   {
-    title: 'OPERATIONS',
+    title: 'SALES',
     items: [
-      ['Procurement', '/procurement'],
-      ['Inventory', '/inventory'],
+      ['Quotation / Estimate', '/quotations'],
       ['Sales Orders', '/sales'],
+    ],
+  },
+  { title: 'PURCHASE', items: [['Procurement', '/procurement']] },
+  {
+    title: 'INVENTORY',
+    items: [
+      ['Inventory', '/inventory'],
+      ['Stock Transfers', '/stock-transfers'],
     ],
   },
   {
@@ -51,36 +52,16 @@ export const navGroups: Array<{
     ],
   },
   {
-    title: 'FINANCE & CONTROL',
-    items: [
-      ['Credit Management', '/credit'],
-      ['Expenses', '/expenses'],
-    ],
-  },
-  {
-    title: 'REPORTS',
-    items: [
-      ['Inventory Reports', '/reports/inventory'],
-      ['Sales Reports', '/reports/sales'],
-      ['Retailer Outstanding', '/reports/credit'],
-      ['Dispatch Reports', '/reports/dispatch'],
-      ['Expense Reports', '/reports/expenses'],
-      ['Transport Reports', '/reports/transport'],
-      ['Management Analytics', '/reports/management'],
-    ],
-  },
-  {
-    title: 'SYSTEM',
+    title: 'ADMINISTRATION',
     items: [
       ['Shops', '/shops'],
       ['Godowns', '/godowns'],
-      ['Stock Transfers', '/stock-transfers'],
       ['User Management', '/users'],
       ['Role & Permissions', '/permissions'],
-      ['Settings', '/settings'],
       ['Mobile Operations', '/mobile'],
     ],
   },
+  { title: 'PROFILE', items: [['My Profile', '/profile']] },
 ];
 
 export interface ActivityItem {
@@ -321,6 +302,8 @@ export const initialRecords: Record<string, any[]> = {
       status: 'Pending',
     },
   ],
+
+  'Quotation / Estimate': [],
 
   'Delivery Scheduling': [
     {

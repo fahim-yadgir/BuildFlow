@@ -131,6 +131,7 @@ const STATUS_OPTIONS: Record<string, string[]> = {
   'Business Partners': ['Active', 'Inactive'],
   Inventory: ['In Stock', 'Low Stock', 'Out of Stock'],
   'Sales Orders': ['Pending', 'Paid', 'Cancelled'],
+  'Quotation / Estimate': ['Draft', 'Sent', 'Accepted', 'Rejected', 'Expired'],
   Procurement: ['Received', 'Ordered', 'Cancelled'],
   'Dispatch Tracking': ['Pending', 'Dispatched', 'Delivered'],
 };
@@ -139,6 +140,7 @@ const SCHEMA: Record<string, string[]> = {
   Procurement: ['reference', 'date', 'supplier', 'product', 'brand', 'unit', 'quantity', 'rate', 'total', 'status'],
   Inventory: ['product', 'brand', 'category', 'hsnCode', 'gstRate', 'unit', 'quantity', 'price', 'status'],
   'Sales Orders': ['order', 'date', 'retailer', 'product', 'quantity', 'rate', 'total', 'status'],
+  'Quotation / Estimate': ['reference', 'date', 'customer', 'validUntil', 'amount', 'status'],
   'Dispatch Tracking': ['reference', 'date', 'order', 'retailer', 'deliveryAddress', 'ordered', 'delivered', 'driver', 'status'],
   Shops: ['name', 'address', 'city', 'phone', 'manager', 'status'],
   Godowns: ['name', 'address', 'city', 'capacity', 'manager', 'status'],
@@ -186,6 +188,7 @@ function optionsFor(title: string, key: string, role: RoleName): string[] | unde
   if (title === 'Business Partners' && key === 'state') return ['', ...INDIAN_STATES];
   if (title === 'Procurement' && key === 'supplier') return supplierOptions;
   if (title === 'Sales Orders' && key === 'retailer') return customerOptions;
+  if (title === 'Quotation / Estimate' && key === 'customer') return customerOptions;
   if (title === 'Sales Orders' && key === 'product') return [...new Set(businessStock.map((r) => String(r.product)))];
   if (key === 'role') return role === 'Super Admin' ? ['Administrator'] : roles.filter((r) => r !== 'Administrator' && (r as string) !== 'Super Admin');
   if (key === 'status' && STATUS_OPTIONS[title]) return STATUS_OPTIONS[title];
@@ -315,17 +318,8 @@ useEffect(() => () => clearCurrentUser(), []);
     .filter((group) => group.items.length > 0);
 
   const pathOf = (name: string) => navGroups.flatMap((g) => g.items).find((i) => i[0] === name)?.[1] || '/';
-  // The admin sidebar and mobile menu list every item separately
-  const adminMain: [string, string][] = [
-    ['Dashboard', '/'], ['My Shops', pathOf('Shops')], ['Bills', pathOf('Sales Orders')],
-    ['My Godowns', pathOf('Godowns')], ['Staff', pathOf('User Management')],
-  ];
-  const adminMore: [string, string][] = [
-    ['Inventory', pathOf('Inventory')], ['Delivery Details', pathOf('Dispatch Tracking')],
-    ['Customers', pathOf('Business Partners')], ['Profile', '/profile'],
-  ];
-  const isAdminMenu = role === 'Administrator';
-  const menu = isAdminMenu ? [{ title: 'ADMIN', items: [...adminMain, ...adminMore] }] : permittedNavGroups;
+  // All roles use the same grouped navigation; RBAC filters each user's accessible pages.
+  const menu = permittedNavGroups;
   const hasRouteAccess = canAccessRoute(role, currentPath);
   // Each client (admin) sees only the records of their own business
   const signedIn = (records['User Management'] || []).find((u) => String(u.id) === localStorage.getItem('alq_email'));
@@ -427,14 +421,14 @@ useEffect(() => () => clearCurrentUser(), []);
                       type="button"
                       key={path}
                       className={`nav-link ${location.pathname === path ? 'active' : ''}`}
-                      title={label}
+                      title={label === 'Business Partners' ? 'Parties' : label === 'Sales Orders' ? 'Invoice / Bill' : label}
                       onClick={() => {
                         navigate(path);
                         setMobileMenu(false);
                       }}
                     >
                       {iconFor(label)}
-                      {!collapsed && <span>{label}</span>}
+                      {!collapsed && <span>{label === 'Business Partners' ? 'Parties' : label === 'Sales Orders' ? 'Invoice / Bill' : label}</span>}
                     </button>
                   ))}
                 </section>
@@ -1105,11 +1099,12 @@ function DataPage({
   notify: (s: string) => void;
 }) {
   const policy = getRolePolicy(role);
-  const canCreate = canPerformAction(role, 'create', title);
-  const canEdit = canPerformAction(role, 'edit', title);
-  const canDelete = canPerformAction(role, 'delete', title);
-  const canApprove = canPerformAction(role, 'approve', title);
-  const canExport = canPerformAction(role, 'export', title);
+  const permissionModule = title === 'Quotation / Estimate' ? 'Sales Orders' : title;
+  const canCreate = canPerformAction(role, 'create', permissionModule);
+  const canEdit = canPerformAction(role, 'edit', permissionModule);
+  const canDelete = canPerformAction(role, 'delete', permissionModule);
+  const canApprove = canPerformAction(role, 'approve', permissionModule);
+  const canExport = canPerformAction(role, 'export', permissionModule);
 
   const [query, setQuery] = useState('');
   const [modal, setModal] = useState(false);
@@ -1360,7 +1355,7 @@ function DataPage({
           {canCreate && planLimit && <span className="readonly-badge">{planLimit}</span>}
           {canCreate && (
             <button type="button" className="primary-btn" disabled={!!planLimit} title={planLimit} onClick={() => open()}>
-              <Plus size={17} /> Add {title === 'User Management' ? 'staff' : title.replace(/s$/, '').replace('Management', 'entry')}
+              <Plus size={17} /> {title === 'Inventory' ? 'Create Item' : title === 'User Management' ? 'Add Staff' : title === 'Quotation / Estimate' ? 'Create Quotation' : `Add ${title.replace(/s$/, '').replace('Management', 'entry')}`}
             </button>
           )}
         </div>
