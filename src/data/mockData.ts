@@ -1,4 +1,3 @@
-
 export const roles = [
   'Administrator',
   'Owner / Management',
@@ -19,13 +18,7 @@ export const navGroups: Array<{
   { title: 'PARTIES', items: [['Business Partners', '/partners']] },
   {
     title: 'ITEMS',
-    items: [
-      ['Products', '/products'],
-      ['Categories', '/categories'],
-      ['Units of Measure', '/units'],
-      ['Brands', '/brands'],
-      ['Pricing Management', '/pricing'],
-    ],
+    items: [['Products', '/products']],
   },
   {
     title: 'SALES',

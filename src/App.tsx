@@ -128,6 +128,8 @@ const STATUS_OPTIONS: Record<string, string[]> = {
   Shops: ['Active', 'Inactive'],
   Godowns: ['Active', 'Inactive'],
   'User Management': ['Active', 'Inactive'],
+  Products: ['Active', 'Inactive'],
+  Categories: ['Active', 'Inactive'],
   'Business Partners': ['Active', 'Inactive'],
   Inventory: ['In Stock', 'Low Stock', 'Out of Stock'],
   'Sales Orders': ['Pending', 'Paid', 'Cancelled'],
@@ -137,6 +139,8 @@ const STATUS_OPTIONS: Record<string, string[]> = {
 };
 
 const SCHEMA: Record<string, string[]> = {
+  Products: ['name', 'code', 'category', 'brand', 'unit', 'hsnCode', 'gstRate', 'minPrice', 'rate', 'description', 'status'],
+  Categories: ['name', 'description', 'status'],
   Procurement: ['reference', 'date', 'supplier', 'product', 'brand', 'unit', 'quantity', 'rate', 'total', 'status'],
   Inventory: ['product', 'brand', 'category', 'hsnCode', 'gstRate', 'unit', 'quantity', 'price', 'status'],
   'Sales Orders': ['order', 'date', 'retailer', 'product', 'quantity', 'rate', 'total', 'status'],
@@ -150,8 +154,12 @@ const SCHEMA: Record<string, string[]> = {
 
 // Table columns when the full form has more fields than fit on screen
 const TABLE_COLUMNS: Record<string, string[]> = {
+  Categories: ['name', 'description', 'status'],
+  Products: ['name', 'code', 'category', 'brand', 'unit', 'minPrice', 'rate', 'status'],
   'Business Partners': ['name', 'type', 'phone', 'gstNumber', 'city', 'creditLimit', 'outstanding', 'status'],
 };
+const CATEGORY_LABELS: Record<string, string> = { name: 'Category name', description: 'Description' };
+const PRODUCT_LABELS: Record<string, string> = { name: 'Product name', code: 'Product code / SKU', category: 'Category', brand: 'Brand', unit: 'Unit of measure', hsnCode: 'HSN code', gstRate: 'GST rate (%)', minPrice: 'Minimum selling price', rate: 'Selling price', description: 'Description' };
 const INVENTORY_LABELS: Record<string, string> = { hsnCode: 'HSN / SAC code', gstRate: 'GST rate (%)', price: 'Inventory unit cost' };
 const PARTNER_LABELS: Record<string, string> = {
   name: 'Customer / business name', contactPerson: 'Contact person', phone: 'Mobile number', email: 'Email',
@@ -159,10 +167,11 @@ const PARTNER_LABELS: Record<string, string> = {
   creditLimit: 'Credit limit', outstanding: 'Outstanding',
 };
 const labelOf = (title: string, k: string) =>
-  (title === 'Business Partners' && PARTNER_LABELS[k]) || (title === 'Inventory' && INVENTORY_LABELS[k]) || COLUMN_LABELS[k] || k.replace(/([A-Z])/g, ' $1');
+  (title === 'Categories' && CATEGORY_LABELS[k]) || (title === 'Products' && PRODUCT_LABELS[k]) || (title === 'Business Partners' && PARTNER_LABELS[k]) || (title === 'Inventory' && INVENTORY_LABELS[k]) || COLUMN_LABELS[k] || k.replace(/([A-Z])/g, ' $1');
 const OPTIONAL_FIELDS: Record<string, string[]> = {
   '*': ['email', 'phone'],
   'Business Partners': ['email', 'phone', 'contactPerson', 'gstNumber', 'pan', 'pincode', 'creditLimit', 'outstanding'],
+  Products: ['hsnCode', 'gstRate', 'minPrice', 'rate', 'description'],
 };
 const isOptional = (title: string, k: string) => (OPTIONAL_FIELDS[title] ?? OPTIONAL_FIELDS['*']).includes(k);
 const WIDE_FIELDS = ['address'];
@@ -180,11 +189,17 @@ let locationOptions: string[] = [];
 let customerOptions: string[] = [];
 let supplierOptions: string[] = [];
 let businessStock: Row[] = [];
+let productCategoryOptions: string[] = [];
+let productBrandOptions: string[] = [];
+let productUnitOptions: string[] = [];
 const COLUMN_LABELS: Record<string, string> = { retailer: 'customer', order: 'bill no' };
 const splitLocations = (v: unknown) => String(v || '').split(' | ').filter(Boolean);
 
 function optionsFor(title: string, key: string, role: RoleName): string[] | undefined {
   if (key === 'location') return locationOptions;
+  if (title === 'Products' && key === 'category') return ['', ...productCategoryOptions, '__ADD_NEW__'];
+  if (title === 'Products' && key === 'brand') return ['', ...productBrandOptions, '__ADD_NEW__'];
+  if (title === 'Products' && key === 'unit') return ['', ...productUnitOptions, '__ADD_NEW__'];
   if (title === 'Business Partners' && key === 'state') return ['', ...INDIAN_STATES];
   if (title === 'Procurement' && key === 'supplier') return supplierOptions;
   if (title === 'Sales Orders' && key === 'retailer') return customerOptions;
@@ -235,11 +250,19 @@ function App() {
   const [dark, setDark] = useState(() => localStorage.getItem('alq_theme') === 'dark');
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
+  const [expandedNavGroup, setExpandedNavGroup] = useState<string | null>(null);
   // The signed in account is part of the state, so signing in shows the right user straight away
   const [sessionId, setSessionId] = useState(() => localStorage.getItem('alq_email') || '');
   const [records, setRecords] = useState<Record<string, Row[]>>(() => {
     try {
-      return { ...initialRecords, ...JSON.parse(localStorage.getItem('alq_records') || '{}') };
+      const stored = JSON.parse(localStorage.getItem('alq_records') || '{}');
+      const merged = { ...initialRecords, ...stored };
+      const legacyRates = merged['Pricing Management'] || [];
+      merged.Products = (merged.Products || []).map((product: Row) => {
+        const legacy = legacyRates.find((rate: Row) => String(rate.product).toLowerCase() === String(product.name).toLowerCase() && (!rate.brand || !product.brand || String(rate.brand).toLowerCase() === String(product.brand).toLowerCase()));
+        return legacy ? { ...product, minPrice: product.minPrice ?? legacy.minPrice, rate: product.rate ?? legacy.rate } : product;
+      });
+      return merged;
     } catch {
       return initialRecords;
     }
@@ -267,6 +290,19 @@ useEffect(() => () => clearCurrentUser(), []);
   const location = useLocation();
   const navigate = useNavigate();
   const policy = getRolePolicy(role);
+
+  // Legacy master pages other than Categories remain redirected; Categories has its own management page.
+  useEffect(() => {
+    if (['/units', '/brands', '/pricing', '/categories'].includes(location.pathname)) navigate('/products', { replace: true });
+  }, [location.pathname, navigate]);
+
+  // Keep the sidebar section containing the current page expanded.
+  useEffect(() => {
+    const activeGroup = navGroups.find((group) =>
+      group.items.some(([, path]) => path === location.pathname)
+    );
+    if (activeGroup) setExpandedNavGroup(activeGroup.title);
+  }, [location.pathname]);
 
   useEffect(() => {
     localStorage.setItem('alq_theme', dark ? 'dark' : 'light');
@@ -333,6 +369,9 @@ useEffect(() => () => clearCurrentUser(), []);
   const isAdmin = signedIn?.role === 'Administrator';
   locationOptions = isAdmin ? allLocations : splitLocations(signedIn?.locations);
   businessStock = (records.Inventory || []).filter((r) => r.businessId === businessId);
+  productCategoryOptions = [...new Set([...(records.Categories || []).filter((r) => (!r.businessId || r.businessId === businessId) && r.status !== 'Inactive').map((r) => String(r.name || '').trim()), ...(records.Products || []).filter((r) => !r.businessId || r.businessId === businessId).map((r) => String(r.category || '').trim())].filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  productBrandOptions = [...new Set([...(records.Brands || []).filter((r) => !r.businessId || r.businessId === businessId).map((r) => String(r.name || '').trim()), ...(records.Products || []).filter((r) => !r.businessId || r.businessId === businessId).map((r) => String(r.brand || '').trim())].filter(Boolean))];
+  productUnitOptions = [...new Set([...(records['Units of Measure'] || []).filter((r) => !r.businessId || r.businessId === businessId).map((r) => String(r.name || '').trim()), ...(records.Products || []).filter((r) => !r.businessId || r.businessId === businessId).map((r) => String(r.unit || '').trim())].filter(Boolean))];
   customerOptions = (records['Business Partners'] || [])
     .filter((r) => r.businessId === businessId && !['Supplier', 'Transporter'].includes(r.type))
     .map((r) => String(r.name));
@@ -343,7 +382,12 @@ useEffect(() => () => clearCurrentUser(), []);
     Object.entries(records).map(([k, list]) => [k, k === 'User Management' ? list : list.filter((r) => r.businessId === businessId && (isAdmin || !LOCATION_MODULES.includes(k) || locationOptions.includes(r.location)))])
   );
   const myStaff = (records['User Management'] || []).filter((u) => u.ownerEmail && u.ownerEmail === (signedIn?.email || signedIn?.phone));
-  const scopedPageRecords = scopeRowsForRole(view[title] || [], role);
+  const scopedPageRecords = scopeRowsForRole(
+    title === 'Categories'
+      ? (records.Categories || []).filter((r) => !r.businessId || r.businessId === businessId)
+      : (view[title] || []),
+    role,
+  );
   const dashboard = currentPath === '/';
 
   const users = records['User Management'] || [];
@@ -413,26 +457,70 @@ useEffect(() => () => clearCurrentUser(), []);
               </button>
             </div>
             <div className="side-scroll">
-              {menu.map((group) => (
-                <section className="nav-group" key={group.title}>
-                  <div className="nav-caption">{!collapsed ? group.title : '•••'}</div>
-                  {group.items.map(([label, path]) => (
+              {menu.map((group) => {
+                const isExpanded = expandedNavGroup === group.title;
+                const hasActivePage = group.items.some(([, path]) => location.pathname === path);
+
+                return (
+                  <section className={`nav-group ${isExpanded ? 'expanded' : ''}`} key={group.title}>
                     <button
                       type="button"
-                      key={path}
-                      className={`nav-link ${location.pathname === path ? 'active' : ''}`}
-                      title={label === 'Business Partners' ? 'Parties' : label === 'Sales Orders' ? 'Invoice / Bill' : label}
+                      className={`nav-caption nav-group-toggle ${hasActivePage ? 'has-active-page' : ''}`}
+                      title={group.title}
+                      aria-expanded={isExpanded}
                       onClick={() => {
-                        navigate(path);
-                        setMobileMenu(false);
+                        if (collapsed) setCollapsed(false);
+                        setExpandedNavGroup((current) => current === group.title ? null : group.title);
                       }}
                     >
-                      {iconFor(label)}
-                      {!collapsed && <span>{label === 'Business Partners' ? 'Parties' : label === 'Sales Orders' ? 'Invoice / Bill' : label}</span>}
+                      <span>{!collapsed ? group.title : group.title.slice(0, 1)}</span>
+                      {!collapsed && (
+                        <ChevronDown
+                          size={15}
+                          className={`nav-group-chevron ${isExpanded ? 'rotated' : ''}`}
+                        />
+                      )}
                     </button>
-                  ))}
-                </section>
-              ))}
+
+                    {isExpanded && !collapsed && (
+                      <div className="nav-submenu">
+                        {group.items.map(([label, path]) => (
+                          <button
+                            type="button"
+                            key={path}
+                            className={`nav-link ${location.pathname === path ? 'active' : ''}`}
+                            title={label === 'Business Partners' ? 'Parties' : label === 'Sales Orders' ? 'Invoice / Bill' : label}
+                            onClick={() => {
+                              navigate(path);
+                              setMobileMenu(false);
+                            }}
+                          >
+                            {iconFor(label)}
+                            <span>{label === 'Business Partners' ? 'Parties' : label === 'Sales Orders' ? 'Invoice / Bill' : label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {collapsed && group.items.map(([label, path]) => (
+                      <button
+                        type="button"
+                        key={path}
+                        className={`nav-link ${location.pathname === path ? 'active' : ''}`}
+                        title={label === 'Business Partners' ? 'Parties' : label === 'Sales Orders' ? 'Invoice / Bill' : label}
+                        onClick={() => {
+                          setCollapsed(false);
+                          setExpandedNavGroup(group.title);
+                          navigate(path);
+                          setMobileMenu(false);
+                        }}
+                      >
+                        {iconFor(label)}
+                      </button>
+                    ))}
+                  </section>
+                );
+              })}
             </div>
             {!collapsed && (
               <div className="sidebar-foot">
@@ -648,6 +736,18 @@ useEffect(() => () => clearCurrentUser(), []);
                         )
                       : ''
                   }
+                  onAddMaster={(master, name) => {
+                    const value = name.trim();
+                    const label = master === 'Categories' ? 'category' : 'brand';
+                    if (!value) return `A valid ${label} name is required`;
+                    const current = records[master] || [];
+                    if (current.some((r) => (!r.businessId || r.businessId === businessId) && String(r.name || '').trim().toLowerCase() === value.toLowerCase()))
+                      return `This ${label} already exists`;
+                    const id = Math.max(0, ...current.map((r) => Number(r.id) || 0)) + 1;
+                    save({ ...records, [master]: [...current, { id, name: value, status: 'Active', businessId }] });
+                    notify(`${label[0].toUpperCase()}${label.slice(1)} added successfully`);
+                    return '';
+                  }}
                   onSave={(rows, message) => {
                     const shown = new Set(scopedPageRecords.map((r) => r.id));
                     const hidden = (records[title] || []).filter((r) => !shown.has(r.id));
@@ -681,6 +781,29 @@ useEffect(() => () => clearCurrentUser(), []);
                             : u
                         );
                       });
+                    }
+                    if (title === 'Products') {
+                      // Keep category, brand and unit masters in sync with values entered on a product.
+                      // A newly entered value is saved once and becomes available in future dropdowns.
+                      const syncMaster = (masterName: string, field: string) => {
+                        const current = next[masterName] || [];
+                        const values = [...new Set(rows.map((product) => String(product[field] || '').trim()).filter(Boolean))];
+                        const otherBusiness = current.filter((item) => item.businessId && item.businessId !== businessId);
+                        const thisBusiness = current.filter((item) => !item.businessId || item.businessId === businessId);
+                        const additions = values
+                          .filter((value) => !thisBusiness.some((item) => String(item.name || '').trim().toLowerCase() === value.toLowerCase()))
+                          .map((value, index) => ({ id: Math.max(0, ...current.map((item) => Number(item.id) || 0)) + index + 1, name: value, status: 'Active', businessId }));
+                        next[masterName] = [...otherBusiness, ...thisBusiness, ...additions];
+                      };
+                      syncMaster('Categories', 'category');
+                      syncMaster('Brands', 'brand');
+                      syncMaster('Units of Measure', 'unit');
+                      const otherBusinessRates = (records['Pricing Management'] || []).filter((r) => r.businessId && r.businessId !== businessId);
+                      const productRates = rows.map((product) => ({
+                        id: Number(product.id), product: product.name, brand: product.brand || '', unit: product.unit || '',
+                        minPrice: Number(product.minPrice) || 0, rate: Number(product.rate) || 0, businessId,
+                      }));
+                      next['Pricing Management'] = [...otherBusinessRates, ...productRates];
                     }
                     save(next);
                     notify(message);
@@ -1086,10 +1209,12 @@ function DataPage({
   siblings,
   role,
   onSave,
+  onAddMaster,
   notify,
   planLimit,
 }: {
   title: string;
+  onAddMaster: (master: 'Categories' | 'Brands', name: string) => string;
   planLimit: string;
   rows: Row[];
   allRows: Row[];
@@ -1107,6 +1232,13 @@ function DataPage({
   const canExport = canPerformAction(role, 'export', permissionModule);
 
   const [query, setQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [brandFilter, setBrandFilter] = useState('');
+  const [masterKind, setMasterKind] = useState<'Categories' | 'Brands' | null>(null);
+  const [masterName, setMasterName] = useState('');
+  const [masterError, setMasterError] = useState('');
+  const [unitFilter, setUnitFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
   const [modal, setModal] = useState(false);
   const [editing, setEditing] = useState<Row | null>(null);
   const [form, setForm] = useState<Row>({});
@@ -1114,6 +1246,8 @@ function DataPage({
   const location = useLocation();
   // Set when the person arrived from Billing to register a customer
   const [returnTo, setReturnTo] = useState<string | null>(null);
+  // fields where the person chose "create new" (category, brand or unit)
+  const [newFields, setNewFields] = useState<string[]>([]);
 
   const sample = initialRecords[title]?.[0] ?? rows[0];
   const baseKeys: string[] = SCHEMA[title] ?? (sample
@@ -1125,7 +1259,11 @@ function DataPage({
   const columns = TABLE_COLUMNS[title] ?? keys;
 
   const filtered = rows.filter((r) =>
-    JSON.stringify(r).toLowerCase().includes(query.toLowerCase())
+    JSON.stringify(r).toLowerCase().includes(query.toLowerCase()) &&
+    (title !== 'Products' || !categoryFilter || String(r.category || '') === categoryFilter) &&
+    (title !== 'Products' || !brandFilter || String(r.brand || '') === brandFilter) &&
+    (title !== 'Products' || !unitFilter || String(r.unit || '') === unitFilter) &&
+    (title !== 'Products' || !statusFilter || String(r.status || 'Active') === statusFilter)
   );
 
   const open = (row?: Row, prefill: Row = {}) => {
@@ -1139,6 +1277,7 @@ function DataPage({
     }
     if (!row && planLimit) return notify(planLimit);
     setEditing(row || null);
+    setNewFields([]);
     const defaults = Object.fromEntries(
       formKeys.flatMap((k) => (optionsFor(title, k, role) ? [[k, optionsFor(title, k, role)![0]]] : []))
     );
@@ -1149,6 +1288,7 @@ function DataPage({
   // Closing the form after "Register customer" takes the person back to their invoice
   const closeModal = () => {
     setModal(false);
+    setNewFields([]);
     if (returnTo) {
       navigate(returnTo, { state: { returned: true } });
       setReturnTo(null);
@@ -1162,6 +1302,15 @@ function DataPage({
     if (!canCreate) return notify('Your role does not permit creating records');
     setReturnTo(s.returnTo ?? null);
     open(undefined, s.prefillName ? { name: s.prefillName } : {});
+  }, [location.state]);
+
+  useEffect(() => {
+    const s = location.state as { addCategory?: boolean; returnTo?: string } | null;
+    if (title !== 'Categories' || !s?.addCategory) return;
+    navigate(location.pathname, { replace: true, state: null });
+    if (!canCreate) return notify('Your role does not permit creating categories');
+    setReturnTo(s.returnTo ?? '/products');
+    open();
   }, [location.state]);
 
   const normalizeFieldValue = (key: string, val: any) => {
@@ -1187,6 +1336,24 @@ function DataPage({
       return notify('A valid shop or godown is required');
     if ((title === 'Shops' || title === 'Godowns') && allRows.some((r) => r.id !== editing?.id && rows.some((o) => o.id === r.id) && String(r.name).toLowerCase() === String(form.name ?? '').trim().toLowerCase()))
       return notify('This name already exists');
+    if (title === 'Categories') {
+      form.name = String(form.name || '').trim();
+      if (!form.name) return notify('Category name is required');
+      if (rows.some((r) => r.id !== editing?.id && String(r.name || '').trim().toLowerCase() === form.name.toLowerCase()))
+        return notify('This category already exists');
+    }
+    if (title === 'Products') {
+      const productName = String(form.name || '').trim().toLowerCase();
+      const productCode = String(form.code || '').trim().toLowerCase();
+      if (!productName) return notify('Product name is required');
+      for (const [field, available] of [['category', productCategoryOptions], ['brand', productBrandOptions], ['unit', productUnitOptions]] as Array<[string, string[]]>) {
+        const typed = String(form[field] || '').trim();
+        const existing = available.find((value) => value.toLowerCase() === typed.toLowerCase());
+        if (typed) form[field] = existing || typed;
+      }
+      if (rows.some((r) => r.id !== editing?.id && String(r.name || '').trim().toLowerCase() === productName)) return notify('This product already exists');
+      if (productCode && rows.some((r) => r.id !== editing?.id && String(r.code || '').trim().toLowerCase() === productCode)) return notify('This product code already exists');
+    }
     if (title === 'Sales Orders' || title === 'Procurement') {
       form.total = Math.round((Number(form.quantity) || 0) * (Number(form.rate) || 0) * 100) / 100;
     }
@@ -1279,6 +1446,7 @@ function DataPage({
     }
     onSave(next, `${title}: record ${editing ? 'updated' : 'added'} successfully`);
     setModal(false);
+    setNewFields([]);
     if (returnTo && !editing) {
       navigate(returnTo, { state: { returned: true, selectCustomerId: newId } });
       setReturnTo(null);
@@ -1328,13 +1496,44 @@ function DataPage({
   );
   const hasActionCol = canEdit || canDelete || canApprove;
 
+  const masterLabel = masterKind === 'Categories' ? 'category' : 'brand';
+  const masterList = masterKind === 'Categories' ? productCategoryOptions : productBrandOptions;
+
   return (
     <>
+      {masterKind && (
+        <div className="modal-backdrop fx" onClick={() => setMasterKind(null)}>
+          <form
+            className="fx-drawer sa-small"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const error = onAddMaster(masterKind, masterName);
+              setMasterError(error);
+              if (!error) setMasterName('');
+            }}
+          >
+            <div className="fx-head">
+              <div><h2>Add {masterLabel}</h2><p>It will appear in the product form and the filters.</p></div>
+              <button type="button" onClick={() => setMasterKind(null)}>Close</button>
+            </div>
+            <div className="fx-grid">
+              <label className="wide">
+                <span>{masterLabel[0].toUpperCase() + masterLabel.slice(1)} name<i className="req"> *</i></span>
+                <input autoFocus required value={masterName} onChange={(e) => { setMasterName(e.target.value); setMasterError(''); }} placeholder={masterKind === 'Categories' ? 'e.g. Cement' : 'e.g. Ultratech'} />
+                {masterError && <small style={{ color: 'var(--color-danger)' }}>{masterError}</small>}
+              </label>
+              <p className="wide">Saved {masterLabel === 'category' ? 'categories' : 'brands'}: {masterList.length ? masterList.join(', ') : 'none yet'}</p>
+            </div>
+            <div className="fx-foot"><button type="submit" className="primary-btn">Add {masterLabel}</button></div>
+          </form>
+        </div>
+      )}
       <div className="page-heading">
         <div>
           <div className="eyebrow">WORKSPACE / {role.toUpperCase()}</div>
           <h1>{title}</h1>
-          <p>Manage and monitor {title.toLowerCase()} within your permitted scope.</p>
+          <p>{title === 'Products' ? 'Add products, choose or create a category, and filter the list by category, brand, unit or status.' : `Manage and monitor ${title.toLowerCase()} within your permitted scope.`}</p>
         </div>
         <div className="heading-actions">
           <span className="scope-badge">Scope: {policy.dataScope}</span>
@@ -1352,10 +1551,16 @@ function DataPage({
               <Download size={16} /> Export PDF
             </button>
           )}
+          {canCreate && title === 'Products' && (
+            <>
+              <button type="button" className="secondary-btn" onClick={() => { setMasterKind('Categories'); setMasterName(''); setMasterError(''); }}><Plus size={16} /> Add Category</button>
+              <button type="button" className="secondary-btn" onClick={() => { setMasterKind('Brands'); setMasterName(''); setMasterError(''); }}><Plus size={16} /> Add Brand</button>
+            </>
+          )}
           {canCreate && planLimit && <span className="readonly-badge">{planLimit}</span>}
           {canCreate && (
             <button type="button" className="primary-btn" disabled={!!planLimit} title={planLimit} onClick={() => open()}>
-              <Plus size={17} /> {title === 'Inventory' ? 'Create Item' : title === 'User Management' ? 'Add Staff' : title === 'Quotation / Estimate' ? 'Create Quotation' : `Add ${title.replace(/s$/, '').replace('Management', 'entry')}`}
+              <Plus size={17} /> {title === 'Inventory' ? 'Create Item' : title === 'Products' ? 'Add Product' : title === 'User Management' ? 'Add Staff' : title === 'Quotation / Estimate' ? 'Create Quotation' : `Add ${title.replace(/s$/, '').replace('Management', 'entry')}`}
             </button>
           )}
         </div>
@@ -1381,22 +1586,40 @@ function DataPage({
           <div className="table-search">
             <Search size={16} />
             <input
-              placeholder={`Search ${title.toLowerCase()}...`}
+              placeholder={title === 'Products' ? 'Search products by name, code, category or brand...' : `Search ${title.toLowerCase()}...`}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
-          <button
-            type="button"
-            className="secondary-btn compact"
-            onClick={() =>
-              notify(
-                'Filters are available through search; advanced filters can be added per workflow'
-              )
-            }
-          >
-            <Filter size={15} /> Filter
-          </button>
+          {title === 'Products' ? (
+            <>
+              <select className="secondary-btn compact" aria-label="Filter by category" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
+                <option value="">All categories</option>
+                {productCategoryOptions.map((value) => <option key={value} value={value}>{value}</option>)}
+              </select>
+              <select className="secondary-btn compact" aria-label="Filter by brand" value={brandFilter} onChange={(e) => setBrandFilter(e.target.value)}>
+                <option value="">All brands</option>
+                {productBrandOptions.map((value) => <option key={value} value={value}>{value}</option>)}
+              </select>
+              <select className="secondary-btn compact" aria-label="Filter by unit" value={unitFilter} onChange={(e) => setUnitFilter(e.target.value)}>
+                <option value="">All units</option>
+                {productUnitOptions.map((value) => <option key={value} value={value}>{value}</option>)}
+              </select>
+              <select className="secondary-btn compact" aria-label="Filter by status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+                <option value="">All status</option>
+                <option>Active</option>
+                <option>Inactive</option>
+              </select>
+              {(categoryFilter || brandFilter || unitFilter || statusFilter || query) && (
+                <button type="button" className="secondary-btn compact" onClick={() => { setCategoryFilter(''); setBrandFilter(''); setUnitFilter(''); setStatusFilter(''); setQuery(''); }}>Clear</button>
+              )}
+              <span className="scope-badge">{filtered.length} of {rows.length} products</span>
+            </>
+          ) : (
+            <button type="button" className="secondary-btn compact" onClick={() => notify('Filters are available through search; advanced filters can be added per workflow')}>
+              <Filter size={15} /> Filter
+            </button>
+          )}
           {canExport && (
             <button
               type="button"
@@ -1526,9 +1749,26 @@ function DataPage({
                   <label key={k} className={WIDE_FIELDS.includes(k) && title === 'Business Partners' ? 'wide' : ''}>
                     <span>{labelOf(title, k)}{required && <i className="req"> *</i>}</span>
                     {options ? (
-                      <select required={required} value={form[k] ?? ''} onChange={(e) => set(e.target.value)}>
-                        {options.map((o) => <option key={o} value={o}>{o || 'Select state'}</option>)}
-                      </select>
+                      <>
+                        {(() => {
+                          // A category, brand or unit typed as new keeps its own box, so several can be new in one product
+                          const typedNew = title === 'Products' && newFields.includes(k);
+                          return (
+                            <>
+                              <select required={required && !typedNew} value={typedNew ? '__ADD_NEW__' : form[k] ?? ''} onChange={(e) => {
+                                if (title === 'Products' && e.target.value === '__ADD_NEW__') {
+                                  setNewFields((all) => [...all.filter((f) => f !== k), k]); setForm((current) => ({ ...current, [k]: '' }));
+                                } else { setNewFields((all) => all.filter((f) => f !== k)); set(e.target.value); }
+                              }}>
+                                {options.map((o) => <option key={o} value={o}>{o === '__ADD_NEW__' ? (title === 'Products' && k === 'category' ? '+ Create new category' : '+ Add new...') : o || `Select ${labelOf(title, k).toLowerCase()}`}</option>)}
+                              </select>
+                              {typedNew && (
+                                <input required style={{ marginTop: 8, width: '100%' }} autoFocus placeholder={`Enter new ${labelOf(title, k).toLowerCase()}`} value={form[k] ?? ''} onChange={(e) => setForm((current) => ({ ...current, [k]: e.target.value }))} />
+                              )}
+                            </>
+                          );
+                        })()}
+                      </>
                     ) : (
                       <input required={required} autoFocus={i === 0} value={form[k] ?? ''} onChange={(e) => set(e.target.value)}
                         type={k === 'password' ? 'password' : NUMERIC_FIELDS.has(k) ? 'number' : k === 'date' ? 'date' : k === 'email' ? 'email' : k === 'phone' ? 'tel' : 'text'}
