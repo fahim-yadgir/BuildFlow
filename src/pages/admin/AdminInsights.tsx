@@ -1,3 +1,4 @@
+import { isCustomer } from '../../services/parties';
 import { NavLink } from 'react-router-dom';
 import type { LucideIcon } from 'lucide-react';
 import '../../styles/dashboard.css';
@@ -102,9 +103,7 @@ export default function AdminInsights({ title, data, staff, business = '' }: Pro
   const bills = list('Sales Orders');
   const activeBills = bills.filter((bill) => !isCancelled(bill));
   const deliveries = list('Dispatch Tracking');
-  const customers = list('Business Partners').filter((partner) =>
-    !['Supplier', 'Transporter'].includes(String(partner.type || ''))
-  );
+  const customers = list('Business Partners').filter(isCustomer);
   const shops = list('Shops');
   const godowns = list('Godowns');
   const expenses = list('Expenses');

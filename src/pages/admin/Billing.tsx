@@ -1,10 +1,13 @@
+import { PAYMENT_MODES } from '../../services/ledger';
+import { isCustomer } from '../../services/parties';
+import { printBill, loadSeller, sellerKey } from '../../services/printBill';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { applyBills } from '../../services/stock';
 import './billing.css';
 
 type Row = Record<string, any>;
-type OrderStatus = 'Approved' | 'Dispatched' | 'Delivered' | 'Cancelled' | 'Pending' | 'Confirmed';
+type OrderStatus = 'Approved' | 'Dispatched' | 'Delivered' | 'Cancelled' | 'Pending' | 'Confirmed' | 'Draft' | 'Accepted';
 
 type Partner = {
   id: string | number;
@@ -65,6 +68,8 @@ type SalesOrder = {
 };
 
 type BillingProps = {
+  quote?: boolean;
+  onConvert?: (rows: Row[]) => void;
   customers?: Row[];
   products?: Row[];
   pricing?: Row[];
@@ -79,7 +84,7 @@ type BillingProps = {
   canCreate?: boolean;
   canDelete?: boolean;
   notify?: (message: string) => void;
-  onSave?: (stock: Row[], bills: Row[]) => void;
+  onSave?: (stock: Row[], bills: Row[], payment?: Row) => void;
 };
 
 const money = (value: number) =>
@@ -101,7 +106,7 @@ const escapeHtml = (value: unknown) => {
 
 function statusForRows(rows: Row[]): OrderStatus {
   const status = text(rows[0]?.status || 'Approved');
-  if (['Dispatched', 'Delivered', 'Cancelled', 'Pending', 'Confirmed'].includes(status)) return status as OrderStatus;
+  if (['Dispatched', 'Delivered', 'Cancelled', 'Pending', 'Confirmed', 'Draft', 'Accepted'].includes(status)) return status as OrderStatus;
   return 'Approved';
 }
 
@@ -127,6 +132,8 @@ function toOrderItems(rows: Row[]): OrderItem[] {
 }
 
 export default function Billing({
+  quote = false,
+  onConvert,
   customers = [],
   products: productMaster = [],
   pricing = [],
@@ -144,9 +151,16 @@ export default function Billing({
 }: BillingProps) {
   const navigate = useNavigate();
   const location = useLocation();
+  const docName = quote ? 'Quotation' : 'Invoice';
+  const [seller, setSeller] = useState(() => loadSeller(businessKey, business));
+  const updateSeller = (field: string, value: string) => {
+    const next = { ...seller, [field]: value };
+    setSeller(next);
+    localStorage.setItem(sellerKey(businessKey), JSON.stringify(next));
+  };
 
   const partners = useMemo<Partner[]>(() => customers
-    .filter((customer) => customer.status !== 'Inactive' && !['Supplier', 'Transporter'].includes(text(customer.type)))
+    .filter((customer) => customer.status !== 'Inactive' && isCustomer(customer))
     .map((customer) => ({
       id: customer.id,
       name: text(customer.name),
@@ -159,16 +173,10 @@ export default function Billing({
     }))
     .filter((customer) => customer.name), [customers]);
 
-  const inventoryLocations = useMemo(() => {
-    const fromStock = [...new Set(stock.map((row) => text(row.location)))];
-    const available = fromStock.length ? fromStock : locations;
-    return [...new Set(available)];
-  }, [stock, locations]);
+  // Bills are made only for shops. Staff receive just their assigned locations
+  const inventoryLocations = useMemo(() => locations.filter((name) => name.startsWith('Shop: ')), [locations]);
 
-  const [selectedLocation, setSelectedLocation] = useState(() => {
-    const firstStockLocation = stock.find((row) => Number(row.quantity) > 0)?.location;
-    return text(firstStockLocation || locations[0] || '');
-  });
+  const [selectedLocation, setSelectedLocation] = useState(() => inventoryLocations[0] || '');
   const [selectedPartnerId, setSelectedPartnerId] = useState<string | number | ''>('');
   const [partnerSearch, setPartnerSearch] = useState('');
   const [referralCode, setReferralCode] = useState('');
@@ -205,7 +213,7 @@ export default function Billing({
 
   const inventoryProducts = useMemo<Product[]>(() => {
     return stock
-      .filter((row) => same(row.location, selectedLocation) && Number(row.quantity) > 0)
+      .filter((row) => same(row.location, selectedLocation) && (quote || Number(row.quantity) > 0))
       .map((row) => {
         const master = productMaster.find((product) =>
           same(product.name, row.product) && (!row.brand || !product.brand || same(product.brand, row.brand))
@@ -223,13 +231,13 @@ export default function Billing({
           unit: text(row.unit || master?.unit),
           stock: Number(row.quantity) || 0,
           minPrice: Number(price?.minPrice) || 0,
-          rate: Number(price?.rate ?? row.price) || 0,
+          rate: Number(price?.rate ?? master?.rate ?? row.price) || 0,
           gstRate: Number(row.gstRate ?? master?.gstRate) || 0,
           hsnCode: text(row.hsnCode || master?.hsnCode || master?.code),
           location: text(row.location),
         };
       });
-  }, [stock, productMaster, pricing, selectedLocation]);
+  }, [stock, productMaster, pricing, selectedLocation, quote]);
 
   const selectedPartner = partners.find((partner) => String(partner.id) === String(selectedPartnerId));
   const selectedProduct = inventoryProducts.find((product) => String(product.id) === String(selectedProductId));
@@ -240,6 +248,7 @@ export default function Billing({
   const orderGroups = useMemo<SalesOrder[]>(() => {
     const groups = new Map<string, Row[]>();
     allBills.forEach((row) => {
+      if ((quote && !row.product) || (row.location && !locations.includes(row.location))) return;
       const key = text(row.order || row.orderId || row.id);
       if (!key) return;
       groups.set(key, [...(groups.get(key) || []), row]);
@@ -261,14 +270,22 @@ export default function Billing({
         deliveredQuantity: rows.reduce((sum, row) => sum + (Number(row.deliveredQuantity) || 0), 0),
       };
     }).sort((a, b) => b.date.localeCompare(a.date));
-  }, [allBills]);
+  }, [allBills, locations]);
 
   const taxableTotal = useMemo(() => items.reduce((sum, item) => sum + item.quantity * item.rate, 0), [items]);
   const gstTotal = useMemo(() => items.reduce((sum, item) => sum + (item.quantity * item.rate * item.gstRate) / 100, 0), [items]);
   const grandTotal = taxableTotal + gstTotal;
-  const availableCredit = selectedPartner ? selectedPartner.creditLimit - selectedPartner.outstanding : 0;
-  const creditValid = !selectedPartner || ['Architect', 'Broker'].includes(selectedPartner.type) || grandTotal <= availableCredit;
-
+  // The bill being edited is already part of the outstanding amount
+  const editingTotal = editingOrderId
+    ? allBills.filter((row) => same(row.order || row.orderId, editingOrderId)).reduce((sum, row) => sum + (Number(row.total) || 0), 0)
+    : 0;
+  const availableCredit = selectedPartner ? selectedPartner.creditLimit - selectedPartner.outstanding + editingTotal : 0;
+  const [received, setReceived] = useState('');
+  const [mode, setMode] = useState(PAYMENT_MODES[0]);
+  const paidNow = quote || editingOrderId ? 0 : Number(received) || 0;
+  const due = Math.round((grandTotal - paidNow) * 100) / 100;
+  const creditValid = !selectedPartner || ['Architect', 'Broker'].includes(selectedPartner.type) || due <= 0 || due <= availableCredit;
+  
   const getEditingReturnQuantity = (inventoryId: string | number) => {
     if (!editingOrderId) return 0;
     return allBills
@@ -295,7 +312,7 @@ export default function Billing({
     navigate('/partners', {
       state: {
         addCustomer: true,
-        returnTo: '/sales',
+        returnTo: quote ? '/quotations' : '/sales',
         prefillName: partnerSearch.trim(),
       },
     });
@@ -311,6 +328,7 @@ export default function Billing({
     setQuantity('');
     setInvoiceNote('');
     setEditingOrderId(null);
+    setReceived('');
   };
 
   const handleProductChange = (id: string) => {
@@ -330,7 +348,7 @@ export default function Billing({
     }
     const alreadyAdded = items.filter((item) => String(item.inventoryId) === String(selectedProduct.inventoryId)).reduce((sum, item) => sum + item.quantity, 0);
     const available = selectedProduct.stock + getEditingReturnQuantity(selectedProduct.inventoryId);
-    if (alreadyAdded + selectedQuantity > available) {
+    if (!quote && alreadyAdded + selectedQuantity > available) {
       return showMessage(`Only ${Math.max(0, available - alreadyAdded)} ${selectedProduct.unit} is available.`, 'error');
     }
     const newItem: OrderItem = {
@@ -361,7 +379,7 @@ export default function Billing({
     same(row.order || row.orderId || row.id, orderId)
   );
 
-  const commitOrderRows = (nextOrderRows: Row[], orderId: string) => {
+  const commitOrderRows = (nextOrderRows: Row[], orderId: string, payment?: Row) => {
     if (!onSave) {
       showMessage('Billing is not connected to ERP save. Check the onSave property in App.tsx.', 'error');
       return false;
@@ -369,8 +387,9 @@ export default function Billing({
     const previousRows = rowsForOrder(orderId);
     const retainedRows = allBills.filter((row) => !previousRows.some((previous) => String(previous.id) === String(row.id)));
     const nextAllBills = [...retainedRows, ...nextOrderRows];
-    const result = applyBills(stock, allBills, nextAllBills);
-    onSave(result.stock, result.bills);
+    // A quotation never changes stock
+    const result = quote ? { stock, bills: nextAllBills } : applyBills(stock, allBills, nextAllBills);
+    onSave(result.stock, result.bills, payment);
     return true;
   };
 
@@ -379,11 +398,11 @@ export default function Billing({
     if (!selectedPartner) return showMessage('Please select a customer / business partner.', 'error');
     if (!items.length) return showMessage('Add at least one product.', 'error');
     if (items.some((item) => !(item.rate > 0))) return showMessage('Selling price is missing in Pricing Management for one or more products.', 'error');
-    if (!stockValid) return showMessage('Stock validation failed. Check the available inventory quantity.', 'error');
-    if (!creditValid) return showMessage('Customer credit limit exceeded.', 'error');
+    if (!quote && !stockValid) return showMessage('Stock validation failed. Check the available inventory quantity.', 'error');
+    if (!quote && !creditValid) return showMessage('Customer credit limit exceeded.', 'error');
     if (!stamp?.businessId && !businessKey) return showMessage('Business information is missing. Cannot save this order.', 'error');
 
-    const orderId = editingOrderId || `SO-${Date.now()}`;
+    const orderId = editingOrderId || `${quote ? 'QT' : 'SO'}-${Date.now()}`;
     const nextRows = items.map((item, index) => ({
       id: `${orderId}-${index + 1}`,
       order: orderId,
@@ -414,13 +433,18 @@ export default function Billing({
       createdBy: stamp?.createdBy,
       salesRep: stamp?.salesRep,
       invoiceNote,
-      status: 'Approved',
+      status: quote ? 'Draft' : 'Approved',
       stockApplied: false,
       items: items.length,
     }));
 
-    if (commitOrderRows(nextRows, orderId)) {
-      showMessage(editingOrderId ? 'Invoice updated and inventory recalculated.' : 'Invoice created and inventory updated.');
+    if (paidNow < 0 || due < -0.009) return showMessage('Received amount cannot be more than the invoice total.', 'error');
+    const payment = paidNow > 0
+      ? { id: `PAY-${Date.now()}`, kind: 'received', partyId: selectedPartner.id, partyName: selectedPartner.name, amount: paidNow, mode, date: orderDate, location: nextRows[0].location, note: orderId, createdBy: stamp?.createdBy }
+      : undefined;
+
+    if (commitOrderRows(nextRows, orderId, payment)) {
+      showMessage(`${docName} ${editingOrderId ? 'updated' : 'created'}.`);
       resetForm();
       setScreen('list');
     }
@@ -456,7 +480,7 @@ export default function Billing({
     if (!order.items.length) return showMessage('This order has no inventory line details.', 'error');
     const orderPartner = partners.find((partner) => String(partner.id) === String(order.partnerId));
     const orderAvailableCredit = orderPartner ? orderPartner.creditLimit - orderPartner.outstanding : 0;
-    if (orderPartner && !['Architect', 'Broker'].includes(orderPartner.type) && order.total > Math.max(0, orderAvailableCredit)) {
+    if (orderPartner && !['Architect', 'Broker'].includes(orderPartner.type) && orderAvailableCredit < 0) {
       return showMessage('Dispatch blocked: customer credit limit exceeded.', 'error');
     }
     updateOrderStatus(order.id, 'Dispatched');
@@ -465,28 +489,14 @@ export default function Billing({
   const markDelivered = (orderId: string) => updateOrderStatus(orderId, 'Delivered');
 
   const printOrder = (order: SalesOrder) => {
-    const rows = order.items.map((item) => {
-      const taxable = item.quantity * item.rate;
-      const tax = taxable * (item.gstRate || 0) / 100;
-      return `<tr>
-        <td>${escapeHtml(item.productName)}<small>${escapeHtml(item.brand)} ${escapeHtml(item.specification)}</small></td>
-        <td>${escapeHtml(item.hsnCode || '—')}</td>
-        <td>${item.quantity} ${escapeHtml(item.unit)}</td>
-        <td>${Number(item.gstRate || 0)}%</td>
-        <td>${money(tax)}</td>
-        <td>${money(taxable + tax)}</td>
-      </tr>`;
-    }).join('');
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) return showMessage('Please allow pop-ups to print this order.', 'error');
-    printWindow.document.write(`<!doctype html><html><head><title>${escapeHtml(order.id)}</title>
-      <style>body{font-family:Arial,sans-serif;padding:30px;color:#222}h2{margin-bottom:4px}table{width:100%;border-collapse:collapse;margin-top:24px}th,td{border:1px solid #ddd;padding:10px;text-align:left}th{background:#f3f2ee}.total{text-align:right;margin-top:24px;font-size:20px;font-weight:bold}</style>
-      </head><body><h2>${escapeHtml(business || 'Business')}</h2><hr/><h3>Sales Order: ${escapeHtml(order.id)}</h3>
-      <p>Date: ${escapeHtml(order.date)}</p><p>Customer: ${escapeHtml(order.partnerName)}</p>
-      <p>Referral Code: ${escapeHtml(order.referralCode || '—')}</p><table><thead><tr><th>Product details</th><th>HSN/SAC</th><th>Quantity</th><th>GST</th><th>GST amount</th><th>Line total</th></tr></thead><tbody>${rows}</tbody></table>
-      <div class="total">Invoice Total: ${money(order.total)}</div><p>${escapeHtml((allBills.find((r) => same(r.order || r.orderId, order.id)) || {}).invoiceNote || '')}</p><p>Status: ${escapeHtml(order.status)}</p></body></html>`);
-    printWindow.document.close();
-    printWindow.print();
+    const rows = rowsForOrder(order.id);
+    const customer: Row = customers.find((c) => String(c.id) === String(order.partnerId)) || {};
+    printBill(rows.map((row) => ({
+      ...row, quote, order: order.id, retailer: order.partnerName,
+      customerAddress: [customer.address, customer.city, customer.pincode].filter(Boolean).join(', '),
+      gstNumber: customer.gstNumber, customerState: customer.state,
+      hsn: row.hsnCode, detail: [row.brand, row.specification].filter(Boolean).join(' '),
+    })), seller);
   };
 
   return (
@@ -494,13 +504,13 @@ export default function Billing({
       <div className="billing-heading">
         <div>
           <span className="billing-eyebrow">SALES MANAGEMENT</span>
-          <h1>{screen === 'list' ? 'Sales Invoices' : editingOrderId ? 'Edit Invoice / Bill' : 'Create Invoice / Bill'}</h1>
+          <h1>{screen === 'list' ? (quote ? 'Quotations' : 'Sales Invoices') : `${editingOrderId ? 'Edit' : 'Create'} ${docName}`}</h1>
           <p>{screen === 'list' ? 'View, print and manage customer invoices.' : 'Create a customer invoice using registered parties and available inventory.'}</p>
         </div>
         {screen === 'list' ? (
-          <button className="btn btn-primary" disabled={!canCreate} onClick={() => { resetForm(); setScreen('form'); }}>+ Create Bill</button>
+          <button className="btn btn-primary" disabled={!canCreate} onClick={() => { resetForm(); setScreen('form'); }}>+ Create {docName}</button>
         ) : (
-          <button className="btn btn-light" onClick={() => { resetForm(); setScreen('list'); }}>Back to Invoices</button>
+          <button className="btn btn-light" onClick={() => { resetForm(); setScreen('list'); }}>Back to list</button>
         )}
       </div>
 
@@ -509,21 +519,22 @@ export default function Billing({
       {screen === 'list' ? (
         <>
           <section className="invoice-kpi-grid">
-            <div className="invoice-kpi"><span>Total invoices</span><strong>{orderGroups.length}</strong></div>
+            <div className="invoice-kpi"><span>Total</span><strong>{orderGroups.length}</strong></div>
             <div className="invoice-kpi"><span>Total value</span><strong>{money(orderGroups.reduce((sum, order) => sum + order.total, 0))}</strong></div>
-            <div className="invoice-kpi"><span>Pending</span><strong>{orderGroups.filter((order) => ['Pending', 'Confirmed', 'Approved'].includes(order.status)).length}</strong></div>
-            <div className="invoice-kpi"><span>Delivered</span><strong>{orderGroups.filter((order) => order.status === 'Delivered').length}</strong></div>
+            <div className="invoice-kpi"><span>{quote ? 'Open' : 'Pending'}</span><strong>{orderGroups.filter((order) => ['Draft', 'Pending', 'Confirmed', 'Approved'].includes(order.status)).length}</strong></div>
+            <div className="invoice-kpi"><span>{quote ? 'Converted' : 'Delivered'}</span><strong>{orderGroups.filter((order) => order.status === (quote ? 'Accepted' : 'Delivered')).length}</strong></div>
           </section>
           <section className="billing-section orders-section">
-            <div className="section-heading"><span className="section-number">01</span><div><h2>Invoice / Bill Register</h2><p>All customer invoices recorded in this business.</p></div></div>
+            <div className="section-heading"><span className="section-number">01</span><div><h2>{docName} Register</h2><p>All customer invoices recorded in this business.</p></div></div>
             <div className="invoice-list-toolbar">
               <input value={invoiceSearch} onChange={(event) => setInvoiceSearch(event.target.value)} placeholder="Search invoice, customer or status" aria-label="Search invoices" />
               <span>{orderGroups.filter((order) => `${order.id} ${order.partnerName} ${order.status}`.toLowerCase().includes(invoiceSearch.toLowerCase())).length} invoices</span>
             </div>
-            <div className="billing-table-wrap"><table className="billing-table"><thead><tr><th>Invoice No.</th><th>Date</th><th>Customer</th><th>Amount</th><th>Items</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+            <div className="billing-table-wrap"><table className="billing-table"><thead><tr><th>{docName} No.</th><th>Date</th><th>Customer</th><th>Amount</th><th>Items</th><th>Status</th><th>Actions</th></tr></thead><tbody>
               {orderGroups.filter((order) => `${order.id} ${order.partnerName} ${order.status}`.toLowerCase().includes(invoiceSearch.toLowerCase())).map((order) => <tr key={order.id}><td><strong>{order.id}</strong></td><td>{order.date}</td><td>{order.partnerName}</td><td>{money(order.total)}</td><td>{order.items.length}</td><td><span className={`status-pill ${order.status.toLowerCase().replaceAll(' ', '-')}`}>{order.status}</span></td><td><div className="order-actions">
                 <button onClick={() => printOrder(order)}>Print</button>
-                {['Approved', 'Pending', 'Confirmed'].includes(order.status) && <><button onClick={() => editOrder(order)}>Edit</button><button onClick={() => dispatchOrder(order)}>Dispatch</button><button className="danger-link" onClick={() => updateOrderStatus(order.id, 'Cancelled')}>Cancel</button></>}
+                {quote && order.status === 'Draft' && <><button onClick={() => editOrder(order)}>Edit</button>{canCreate && <button onClick={() => onConvert?.(rowsForOrder(order.id))}>Convert to Invoice</button>}<button className="danger-link" onClick={() => updateOrderStatus(order.id, 'Cancelled')}>Cancel</button></>}
+                {!quote && ['Approved', 'Pending', 'Confirmed'].includes(order.status) && <><button onClick={() => editOrder(order)}>Edit</button><button onClick={() => dispatchOrder(order)}>Dispatch</button><button className="danger-link" onClick={() => updateOrderStatus(order.id, 'Cancelled')}>Cancel</button></>}
                 {order.status === 'Dispatched' && <button onClick={() => markDelivered(order.id)}>Mark Delivered</button>}
               </div></td></tr>)}
               {!orderGroups.length && <tr><td colSpan={7} className="empty-table">No invoices created yet. Select Create Bill to start.</td></tr>}
@@ -535,6 +546,11 @@ export default function Billing({
       <section className="billing-section">
         <div className="section-heading"><span className="section-number">01</span><div><h2>Business Details</h2><p>Seller / distributor information</p></div></div>
         <div className="business-details-grid"><div><label>Business Name</label><strong>{business || 'Business profile not configured'}</strong></div><div><label>Business ID</label><strong>{businessKey || text(stamp?.businessId) || '—'}</strong></div></div>
+        <div className="billing-form-grid">
+          {(['address', 'gst', 'pan', 'phone', 'email'] as const).map((field) => (
+            <div className="form-field" key={field}><label>{field === 'gst' ? 'GSTIN' : field.toUpperCase()}</label><input value={seller[field]} onChange={(event) => updateSeller(field, event.target.value)} /></div>
+          ))}
+        </div>
       </section>
 
       <section className="billing-section">
@@ -593,7 +609,12 @@ export default function Billing({
           <div><span>Partner credit availability</span><strong className={creditValid ? 'valid' : 'invalid'}>{creditValid ? 'Passed' : 'Failed'}</strong></div>
         </div></div>
         <div className="billing-section order-summary"><div className="section-heading"><span className="section-number">05</span><div><h2>Order Summary</h2><p>Sales order value</p></div></div>
-          <div className="summary-row"><span>Product lines</span><strong>{items.length}</strong></div><div className="summary-row"><span>Taxable amount</span><strong>{money(taxableTotal)}</strong></div><div className="summary-row"><span>GST</span><strong>{money(gstTotal)}</strong></div><div className="summary-total"><span>Invoice Total</span><strong>{money(grandTotal)}</strong></div><div className="form-field invoice-note-field"><label>Custom invoice note</label><input value={invoiceNote} onChange={(event) => setInvoiceNote(event.target.value)} placeholder="Add delivery terms, remarks or payment note" /></div><p className="summary-note">GST is calculated using each product's GST percentage saved in Inventory.</p><button className="btn btn-primary save-order-btn" onClick={saveOrder} disabled={!canCreate && !editingOrderId}>{editingOrderId ? 'Update Invoice' : 'Create Invoice'}</button>
+          <div className="summary-row"><span>Product lines</span><strong>{items.length}</strong></div><div className="summary-row"><span>Taxable amount</span><strong>{money(taxableTotal)}</strong></div><div className="summary-row"><span>GST</span><strong>{money(gstTotal)}</strong></div><div className="summary-total"><span>{docName} Total</span><strong>{money(grandTotal)}</strong></div>{!quote && !editingOrderId && <>
+            <div className="form-field"><label>Amount received now</label><input type="number" min="0" step="0.01" value={received} onChange={(event) => setReceived(event.target.value)} /></div>
+            <div className="form-field"><label>Payment mode</label><select value={mode} onChange={(event) => setMode(event.target.value)}>{PAYMENT_MODES.map((m) => <option key={m}>{m}</option>)}</select></div>
+            <div className="summary-row"><span>Balance due</span><strong>{money(due)}</strong></div>
+          </>}
+          <div className="form-field invoice-note-field"><label>Custom invoice note</label><input value={invoiceNote} onChange={(event) => setInvoiceNote(event.target.value)} placeholder="Add delivery terms, remarks or payment note" /></div><p className="summary-note">GST is calculated using each product's GST percentage saved in Inventory.</p><button className="btn btn-primary save-order-btn" onClick={saveOrder} disabled={!canCreate && !editingOrderId}>{`${editingOrderId ? 'Update' : 'Create'} ${docName}`}</button>
         </div>
       </section>
         </>

@@ -1,4 +1,3 @@
-
 import policies from './policy.json';
 import { navGroups } from '../data/mockData';
 
@@ -123,12 +122,13 @@ export const PARTNER_TYPES: Partial<
 > = {
   'Sales Staff': [
     'Retailer',
+    'Wholesaler',
     'Contractor',
     'Architect',
     'Broker',
   ],
 
-  'Purchase Staff': ['Supplier'],
+  'Purchase Staff': ['Retailer', 'Wholesaler', 'Contractor', 'Architect', 'Broker'],
 
   'Transport Staff': ['Transporter'],
 };

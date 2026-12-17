@@ -87,7 +87,7 @@ export function invoiceHtml(lines: Row[], seller: Seller) {
   const party = (title: string, name: string, address: string, extra: string) =>
     `<td><p class="label">${title}</p><h3>${esc(name)}</h3><p>Address: ${esc(address)}</p>${extra}</td>`;
 
-  return `<!doctype html><meta charset="utf-8"><title>Invoice ${esc(b.order)}</title>
+  return `<!doctype html><meta charset="utf-8"><title>${b.quote ? 'Quotation' : 'Invoice'} ${esc(b.order)}</title>
 <style>
 @page{size:A4;margin:10mm}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -108,11 +108,11 @@ h2{font-size:16px;text-transform:uppercase}h3{font-size:13px;margin:3px 0}
 .sign{height:48px}
 tr{page-break-inside:avoid}
 </style>
-<div class="bar"><div>TAX INVOICE<span class="copy">ORIGINAL FOR RECIPIENT</span></div></div>
+<div class="bar"><div>${b.quote ? 'QUOTATION' : 'TAX INVOICE<span class="copy">ORIGINAL FOR RECIPIENT</span>'}</div></div>
 <table>
 <tr><td rowspan="2" style="width:50%"><h2>${esc(seller.name)}</h2><p>${esc(seller.address)}</p>
 <p><b>GSTIN:</b> ${esc(seller.gst)}</p><p><b>Mobile:</b> ${esc(seller.phone)}</p><p><b>PAN Number:</b> ${esc(seller.pan)}</p><p><b>Email:</b> ${esc(seller.email)}</p></td>
-<td class="c"><b>Invoice No.</b><br>${esc(b.order)}</td><td class="c"><b>Invoice Date</b><br>${esc(date(b.date))}</td></tr>
+<td class="c"><b>${b.quote ? 'Quotation' : 'Invoice'} No.</b><br>${esc(b.order)}</td><td class="c"><b>${b.quote ? 'Quotation' : 'Invoice'} Date</b><br>${esc(date(b.date))}</td></tr>
 <tr>${b.poDate ? `<td class="c"><b>P.O. No.</b><br>${esc(b.poNumber || '-')}</td><td class="c"><b>P.O. Date</b><br>${esc(date(b.poDate))}</td>` : `<td colspan="2" class="c"><b>P.O. No.</b><br>${esc(b.poNumber || '-')}</td>`}</tr>
 </table>
 <table><tr>

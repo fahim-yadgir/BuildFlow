@@ -25,14 +25,13 @@ export const navGroups: Array<{
     items: [
       ['Quotation / Estimate', '/quotations'],
       ['Sales Orders', '/sales'],
+      ['Payments', '/payments'],
     ],
   },
   { title: 'PURCHASE', items: [['Procurement', '/procurement']] },
   {
     title: 'INVENTORY',
     items: [
-      ['Inventory', '/inventory'],
-      ['Stock Transfers', '/stock-transfers'],
     ],
   },
   {

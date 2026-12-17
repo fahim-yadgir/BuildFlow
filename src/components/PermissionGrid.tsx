@@ -54,7 +54,9 @@ export default function PermissionGrid({
     .flatMap((group) =>
       group.items.map((item) => item[0])
     )
-    .filter((module) => !ADMIN_ONLY.includes(module));
+    .filter((module) => !ADMIN_ONLY.includes(module))
+    // These live inside the Inventory page, so they are not in the menu
+    .concat('Inventory', 'Stock Transfers');
 
   const togglePermission = (
     module: string,

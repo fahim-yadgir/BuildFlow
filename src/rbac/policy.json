@@ -25,7 +25,7 @@
   "email": "owner@alqaswaa.com",
   "dept": "Management",
   "scope": "all",
-  "modules": {
+  "modules": {"Payments": "vcedax", 
    "Products": "v",
    "Business Partners": "v",
    "Pricing Management": "va",
@@ -51,7 +51,7 @@
   "email": "purchase@alqaswaa.com",
   "dept": "Purchase",
   "scope": "all",
-  "modules": {
+  "modules": {"Payments": "vc", 
    "Products": "v",
    "Brands": "v",
    "Procurement": "vcex",
@@ -80,7 +80,7 @@
   "email": "sales@alqaswaa.com",
   "dept": "Sales",
   "scope": "own",
-  "modules": {
+  "modules": {"Payments": "vc", 
    "Business Partners": "vce",
    "Pricing Management": "v",
    "Sales Orders": "vce",

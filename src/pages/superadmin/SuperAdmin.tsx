@@ -209,6 +209,9 @@ export default function SuperAdmin(props: Props) {
         <button onClick={props.logout}><LogOut size={18} />Sign out</button>
       </aside>
       <main>
+        <div className="sa-logout">
+          <button type="button" className="icon-btn" onClick={props.logout} title="Sign out"><LogOut size={17} />Sign out</button>
+        </div>
         <Routes>
           <Route path="/" element={<Dashboard {...page} />} />
           <Route path="/clients" element={<Clients {...page} />} />

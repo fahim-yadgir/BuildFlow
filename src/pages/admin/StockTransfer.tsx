@@ -62,7 +62,7 @@ export default function StockTransfer({ inventory, history, mine, all, canCreate
 
   return (
     <>
-      <h1>Stock Transfers</h1>
+      <h2>Stock Transfers</h2>
       {canCreate && (
         <form className="sa-card sa-form" onSubmit={submit}>
           {select('from', 'From', asOptions(mine))}
