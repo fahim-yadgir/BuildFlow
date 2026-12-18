@@ -19,7 +19,7 @@ export default function StockPanel({ items, stock, locations, onSave }: Props) {
   };
 
   return (
-    <form className="sa-card sa-form" onSubmit={submit}>
+    <form className="sa-card sa-form inv-scope" onSubmit={submit}>
       <h3>Update stock</h3>
       <label>Item
         <select required value={itemId} onChange={(e) => setItemId(e.target.value)}>

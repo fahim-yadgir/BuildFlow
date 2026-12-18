@@ -76,7 +76,7 @@ export default function StockTransfer({ inventory, history, mine, all, canCreate
     .sort((a, b) => String(b.date).localeCompare(String(a.date)) || Number(b.id) - Number(a.id));
 
   return (
-    <div className="billing-page">
+    <div className="billing-page inv-scope">
       <div className="billing-heading">
         <div><span className="billing-eyebrow">INVENTORY</span><h1>{adding ? 'Transfer Stock' : 'Stock Transfers'}</h1></div>
         {adding
