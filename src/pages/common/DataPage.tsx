@@ -6,9 +6,8 @@ import Status from '../../components/Status';
 import { useState, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Package, Search, Plus, Download, Filter, X, FileSpreadsheet, Lock } from 'lucide-react';
-import { type RoleName, getRolePolicy, canPerformAction } from '../../rbac/rbac';
+import { type RoleName, getRolePolicy, canPerformAction, isOwnerRole } from '../../rbac/rbac';
 import { availableStock } from '../../services/stock';
-import Billing from '../../pages/admin/Billing';
 import PermissionGrid, { roleTemplate } from '../../components/PermissionGrid';
 import { hashPassword, phoneKey } from '../../auth/auth';
 import { GSTIN_RE, PAN_RE, stateFromGst } from '../../services/partners';
@@ -41,18 +40,22 @@ export default function DataPage({
   const canEdit = canPerformAction(role, 'edit', permissionModule);
   // Items have only Add and Edit
   const canDelete = title !== 'Products' && canPerformAction(role, 'delete', permissionModule);
-  const canApprove = title !== 'Products' && canPerformAction(role, 'approve', permissionModule);
   const canStock = title === 'Products' && canPerformAction(role, 'edit', 'Inventory');
   const canExport = canPerformAction(role, 'export', permissionModule);
 
   const [query, setQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
-  const [partyTab, setPartyTab] = useState(role === 'Purchase Staff' || role === 'Transport Staff' ? 'Supplier' : 'Customer');
+  const [partyTab, setPartyTab] = useState(
+    !isOwnerRole(role) && canPerformAction(role, 'view', 'Procurement') && !canPerformAction(role, 'view', 'Sales Orders')
+      ? 'Supplier'
+      : 'Customer'
+  );
   const [brandFilter, setBrandFilter] = useState('');
   const [masterKind, setMasterKind] = useState<'Categories' | 'Brands' | null>(null);
   const [masterName, setMasterName] = useState('');
   const [masterError, setMasterError] = useState('');
   const [unitFilter, setUnitFilter] = useState('');
+  const [diameterFilter, setDiameterFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [modal, setModal] = useState(false);
   const [editing, setEditing] = useState<Row | null>(null);
@@ -82,6 +85,7 @@ export default function DataPage({
     (title !== 'Business Partners' || partyTypeOf(r).includes(partyTab)) &&
     (title !== 'Products' || !categoryFilter || String(r.category || '') === categoryFilter) &&
     (title !== 'Products' || !brandFilter || String(r.brand || '') === brandFilter) &&
+    (title !== 'Products' || !diameterFilter || String(r.diameter || '') === diameterFilter) &&
     (title !== 'Products' || !unitFilter || String(r.unit || '') === unitFilter) &&
     (title !== 'Products' || !statusFilter || String(r.status || 'Active') === statusFilter)
   );
@@ -103,7 +107,7 @@ export default function DataPage({
     );
     // Adding from the Suppliers tab starts as a supplier
     if (title === 'Business Partners' && partyTab === 'Supplier' && !returnTo) defaults.partyType = 'Supplier';
-    setForm(row ? { ...row, password: '' } : { ...defaults, ...prefill });
+    setForm(row ? { ...row, password: '' } : { ...defaults, ...(title === 'Retailer Visits' ? { date: new Date().toISOString().slice(0, 10) } : {}), ...prefill });
     setModal(true);
   };
 
@@ -218,8 +222,7 @@ export default function DataPage({
       const email = String(form.email ?? '').trim().toLowerCase();
       const phone = phoneKey(form.phone);
       const others = allRows.filter((r) => r.id !== editing?.id);
-      if (!email && !phone) return notify('Email or mobile number is required');
-      if (form.phone && phone.length !== 10) return notify('Enter a valid 10 digit mobile number');
+      if (phone.length !== 10) return notify('A valid 10 digit mobile number is required for sign in');
       if (email && others.some((r) => String(r.email ?? '').toLowerCase() === email)) return notify('This email is already registered');
       if (phone && others.some((r) => phoneKey(r.phone) === phone)) return notify('This mobile number is already registered');
       if (form.password && String(form.password).length < 8) return notify('A valid password needs 8 characters');
@@ -264,7 +267,9 @@ export default function DataPage({
       const saved = editing ? next.find((r) => r.id === editing.id) : next.find((r) => !rows.some((o) => o.id === r.id));
       if (saved) {
         saved.passwordHash = passwordHash;
-        saved.permissions = form.permissions ?? roleTemplate(String(form.role));
+        saved.role = role === 'Super Admin' ? 'Owner' : 'Staff';
+        saved.permissions = form.permissions ?? roleTemplate(saved.role);
+        saved.ownRecordsOnly = Boolean(form.ownRecordsOnly);
       }
     }
     if (title === 'Sales Orders' || title === 'Procurement') {
@@ -290,15 +295,6 @@ export default function DataPage({
     setDoomed(null);
   };
 
-  const approveRow = (row: Row) => {
-    if (!canApprove) {
-      notify('Your role does not permit approvals');
-      return;
-    }
-    const next = rows.map((r) => (r.id === row.id ? { ...r, status: 'Approved' } : r));
-    onSave(next, 'Record approved successfully');
-  };
-
   const exportCsv = () => {
     if (!canExport) {
       notify('Your role does not permit data exports');
@@ -319,9 +315,9 @@ export default function DataPage({
 
   const reportTitle = title.includes('Report') || title === 'Management Analytics';
   const formKeys = [...(keys.length ? keys : ['name', 'description', 'status']), ...(title === 'User Management' ? ['password'] : [])].filter(
-    (k) => k !== 'total' && (role === 'Administrator' || !['creditLimit', 'outstanding'].includes(k))
+    (k) => k !== 'total' && (isOwnerRole(role) || canPerformAction(role, 'edit', 'Credit Management') || !['creditLimit', 'outstanding'].includes(k))
   );
-  const hasActionCol = canEdit || canDelete || canApprove;
+  const hasActionCol = canEdit || canDelete;
 
   const masterLabel = masterKind === 'Categories' ? 'category' : 'brand';
   const masterList = masterKind === 'Categories' ? ctx.productCategoryOptions : ctx.productBrandOptions;
@@ -438,6 +434,10 @@ export default function DataPage({
                 <option value="">All brands</option>
                 {ctx.productBrandOptions.map((value) => <option key={value} value={value}>{value}</option>)}
               </select>
+              <select className="secondary-btn compact" aria-label="Filter by diameter" value={diameterFilter} onChange={(e) => setDiameterFilter(e.target.value)}>
+                <option value="">All diameters</option>
+                {[...new Set(rows.map((r) => String(r.diameter || '')).filter(Boolean))].sort((x, y) => parseFloat(x) - parseFloat(y)).map((d) => <option key={d} value={d}>{d} mm</option>)}
+              </select>
               <select className="secondary-btn compact" aria-label="Filter by unit" value={unitFilter} onChange={(e) => setUnitFilter(e.target.value)}>
                 <option value="">All units</option>
                 {ctx.productUnitOptions.map((value) => <option key={value} value={value}>{value}</option>)}
@@ -447,8 +447,8 @@ export default function DataPage({
                 <option>Active</option>
                 <option>Inactive</option>
               </select>
-              {(categoryFilter || brandFilter || unitFilter || statusFilter || query) && (
-                <button type="button" className="secondary-btn compact" onClick={() => { setCategoryFilter(''); setBrandFilter(''); setUnitFilter(''); setStatusFilter(''); setQuery(''); }}>Clear</button>
+              {(categoryFilter || brandFilter || unitFilter || diameterFilter || statusFilter || query) && (
+                <button type="button" className="secondary-btn compact" onClick={() => { setCategoryFilter(''); setBrandFilter(''); setUnitFilter(''); setDiameterFilter(''); setStatusFilter(''); setQuery(''); }}>Clear</button>
               )}
               <span className="scope-badge">{filtered.length} of {rows.length} products</span>
             </>
@@ -495,21 +495,12 @@ export default function DataPage({
                   {hasActionCol && (
                     <td>
                       <div className="row-actions">
-                        {canEdit && (
+                        {canEdit && !row.billId && !row.transportId && (
                           <button type="button" onClick={() => open(row)}>
                             Edit
                           </button>
                         )}
-                        {canApprove && row.status && row.status !== 'Approved' && (
-                          <button
-                            type="button"
-                            className="approve-action"
-                            onClick={() => approveRow(row)}
-                          >
-                            Approve
-                          </button>
-                        )}
-                        {canDelete && (
+                        {canDelete && !row.billId && !row.transportId && (
                           <button
                             type="button"
                             className="delete-action"
@@ -608,7 +599,7 @@ export default function DataPage({
                       </>
                     ) : (
                       <input required={required} autoFocus={i === 0} value={form[k] ?? ''} onChange={(e) => set(e.target.value)}
-                        type={k === 'password' ? 'password' : NUMERIC_FIELDS.has(k) ? 'number' : k === 'date' ? 'date' : k === 'email' ? 'email' : k === 'phone' ? 'tel' : 'text'}
+                        type={k === 'password' ? 'password' : NUMERIC_FIELDS.has(k) ? 'number' : k === 'date' || k === 'nextVisit' ? 'date' : k === 'email' ? 'email' : k === 'phone' ? 'tel' : 'text'}
                         step="any" min={0} {...((title === 'Business Partners' || title === 'Inventory') ? FIELD_PROPS[k] : {})} />
                     )}
                   </label>
@@ -648,7 +639,9 @@ export default function DataPage({
                   }))}
                   selectedLocations={splitLocations(form.locations)}
                   onLocationsChange={(locations) => setForm({ ...form, locations: locations.join(' | ') })}
-/>
+                  ownRecordsOnly={Boolean(form.ownRecordsOnly)}
+                  onOwnRecordsOnlyChange={(ownRecordsOnly) => setForm({ ...form, ownRecordsOnly })}
+                />
               )}
             </div>
             <div className="fx-foot">

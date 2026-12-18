@@ -1,3 +1,4 @@
+import { unitChoices, unitFactor, round3 } from '../../services/units';
 import { PAYMENT_MODES, paidPerBill } from '../../services/ledger';
 import { isSupplier } from '../../services/parties';
 import { Fragment, useState } from 'react';
@@ -13,8 +14,8 @@ type Props = {
 };
 
 const today = () => new Date().toISOString().slice(0, 10);
-const emptyHead = () => ({ supplier: '', reference: '', date: today(), location: '' });
-const emptyLine = { product: '', quantity: '', rate: '' };
+const emptyHead = () => ({ supplier: '', reference: '', type: 'Company Procurement', date: today(), location: '' });
+const emptyLine = { product: '', unit: '', quantity: '', rate: '' };
 const lineTotal = (l: Row) => round2(Number(l.quantity) * Number(l.rate) * (1 + (Number(l.gstRate) || 0) / 100));
 
 export default function PurchaseBills({ records, businessId, locations, canCreate, canDelete, canPay, createdBy, save, notify }: Props) {
@@ -68,7 +69,9 @@ export default function PurchaseBills({ records, businessId, locations, canCreat
   const addLine = () => {
     const item = items.find((p) => p.name === line.product);
     if (!item || !(Number(line.quantity) > 0) || !(Number(line.rate) > 0)) return setError('Select an item and enter quantity and rate.');
-    setLines([...lines, { product: item.name, brand: item.brand, unit: item.unit, gstRate: Number(item.gstRate) || 0, quantity: Number(line.quantity), rate: Number(line.rate) }]);
+    // Entered in Bag or MT, saved in the item's own unit. The amount stays the same
+    const factor = unitFactor(item, line.unit);
+    setLines([...lines, { product: item.name, brand: item.brand, unit: item.unit, gstRate: Number(item.gstRate) || 0, quantity: round3(Number(line.quantity) * factor), rate: Number(line.rate) / factor, entered: line.unit && line.unit !== item.unit ? `${line.quantity} ${line.unit}` : '' }]);
     setLine(emptyLine); setError('');
   };
 
@@ -81,7 +84,10 @@ export default function PurchaseBills({ records, businessId, locations, canCreat
     const billId = `PB-${Date.now()}`;
     const rows = lines.map((l, i) => ({ ...l, ...head, reference, id: `${billId}-${i + 1}`, billId, total: lineTotal(l), status: 'Received', businessId }));
     const result = applyPurchases(mine('Inventory'), purchases, [...purchases, ...rows]);
-    save({ ...records, Inventory: [...others('Inventory'), ...result.stock], Procurement: [...others('Procurement'), ...result.purchases] });
+    // The bill also shows as an expense
+    const expense = { id: `EXP-${billId}`, billId, date: head.date, category: 'Purchase', amount: round2(rows.reduce((n, r) => n + r.total, 0)),
+      mode: 'Purchase bill', location: head.location, description: `Purchase bill ${reference} - ${head.supplier}`, status: 'Approved', businessId };
+    save({ ...records, Inventory: [...others('Inventory'), ...result.stock], Procurement: [...others('Procurement'), ...result.purchases], Expenses: [...(records.Expenses || []), expense] });
     notify(`Purchase bill ${reference} added`);
     close();
   };
@@ -93,7 +99,8 @@ export default function PurchaseBills({ records, businessId, locations, canCreat
     if (!window.confirm(`Delete bill ${rows[0].reference || ''}? Its stock will be removed.`)) return;
     const rest = purchases.filter((r) => !rows.includes(r));
     const result = applyPurchases(mine('Inventory'), purchases, rest);
-    save({ ...records, Inventory: [...others('Inventory'), ...result.stock], Procurement: [...others('Procurement'), ...result.purchases] });
+    const gone = new Set(rows.map((r) => String(r.billId || r.id)));
+    save({ ...records, Inventory: [...others('Inventory'), ...result.stock], Procurement: [...others('Procurement'), ...result.purchases], Expenses: (records.Expenses || []).filter((e) => !gone.has(String(e.billId))) });
     notify('Purchase bill deleted');
   };
 
@@ -111,6 +118,10 @@ export default function PurchaseBills({ records, businessId, locations, canCreat
       {adding ? (
         <section className="billing-section">
           <div className="billing-form-grid">
+            {field('Procurement Type', <select value={head.type} onChange={(e) => setHead({ ...head, type: e.target.value })}>
+              <option value="Company Procurement">Company Procurement</option>
+              <option value="Depot Procurement (Self)">Depot Procurement (Self)</option>
+            </select>)}
             {field('Supplier *', <select value={head.supplier} onChange={(e) => setHead({ ...head, supplier: e.target.value })}>
               <option value="">{suppliers.length ? 'Select supplier' : 'Add a supplier in Parties first'}</option>
               {suppliers.map((s) => <option key={s.id}>{s.name}</option>)}
@@ -123,19 +134,22 @@ export default function PurchaseBills({ records, businessId, locations, canCreat
             </select>)}
           </div>
           <div className="product-entry-grid">
-            {field('Item', <select value={line.product} onChange={(e) => setLine({ ...line, product: e.target.value })}>
+            {field('Item', <select value={line.product} onChange={(e) => setLine({ ...line, product: e.target.value, unit: '' })}>
               <option value="">{items.length ? 'Select item' : 'Add items in Inventory first'}</option>
               {items.map((p) => <option key={p.id}>{p.name}</option>)}
             </select>)}
+            {field('Unit', <select value={line.unit} onChange={(e) => setLine({ ...line, unit: e.target.value })}>
+              {unitChoices(items.find((p) => p.name === line.product)).map((u, i) => <option key={u} value={i ? u : ''}>{u}</option>)}
+            </select>)}
             {field('Quantity', <input type="number" min="0" step="any" value={line.quantity} onChange={(e) => setLine({ ...line, quantity: e.target.value })} />)}
-            {field('Purchase rate', <input type="number" min="0" step="any" value={line.rate} onChange={(e) => setLine({ ...line, rate: e.target.value })} />)}
+            {field('Rate (per chosen unit)', <input type="number" min="0" step="any" value={line.rate} onChange={(e) => setLine({ ...line, rate: e.target.value })} />)}
             <button className="btn btn-primary add-product-btn" onClick={addLine}>+ Add Item</button>
           </div>
           <div className="billing-table-wrap"><table className="billing-table">
             <thead><tr><th>Item</th><th>Quantity</th><th>Rate</th><th>GST</th><th>Amount</th><th></th></tr></thead>
             <tbody>
               {lines.map((l, i) => (
-                <tr key={i}><td>{l.product}</td><td>{l.quantity} {l.unit}</td><td>{money(l.rate)}</td><td>{l.gstRate}%</td><td>{money(lineTotal(l))}</td>
+                <tr key={i}><td>{l.product}</td><td>{l.quantity} {l.unit}{l.entered ? ` (${l.entered})` : ''}</td><td>{money(l.rate)}</td><td>{l.gstRate}%</td><td>{money(lineTotal(l))}</td>
                   <td><button className="danger-link" onClick={() => setLines(lines.filter((_, n) => n !== i))}>Remove</button></td></tr>
               ))}
               {!lines.length && <tr><td colSpan={6} className="empty-table">No items added.</td></tr>}

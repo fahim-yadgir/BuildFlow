@@ -1,3 +1,4 @@
+import { unitChoices, unitFactor, round3 } from './units';
 // Items and inventory are one thing: Products holds the item details, Inventory holds its quantity per shop or godown
 type Row = Record<string, any>;
 type Records = Record<string, Row[]>;
@@ -22,11 +23,10 @@ export function addMissingItems(records: Records): Records {
 export const withStock = (items: Row[], stock: Row[]) =>
   items.map((item) => {
     const rows = stock.filter((s) => key(s.product) === key(item.name));
-    return {
-      ...item,
-      stockAt: rows.map((s) => `${s.location}: ${s.quantity}`).join(', ') || '—',
-      stock: rows.reduce((n, s) => n + (Number(s.quantity) || 0), 0),
-    };
+    const total = rows.reduce((n, s) => n + (Number(s.quantity) || 0), 0);
+    const other = unitChoices(item)[1];
+    const converted = other ? ` (total ≈ ${round3(total / unitFactor(item, other))} ${other})` : '';
+    return { ...item, stockAt: (rows.map((s) => `${s.location}: ${s.quantity}`).join(', ') || '—') + converted, stock: total };
   });
 
 // After items are edited or deleted, the stock rows follow

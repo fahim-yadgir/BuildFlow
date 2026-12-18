@@ -14,7 +14,7 @@ export const paymentsOf = (me: UserRecord): Payment[] => me.payments ?? [];
 export const lastAmount = (me: UserRecord, clientId: string | number, plan: string, cycle: string) =>
   paymentsOf(me).filter((p) => p.clientId === clientId && p.plan === plan && p.cycle === cycle).pop()?.amount;
 
-export const clientsOf = (users: UserRecord[]) => users.filter((u) => u.role === 'Administrator');
+export const clientsOf = (users: UserRecord[]) => users.filter((u) => u.role === 'Owner' || u.role === 'Administrator');
 export const keyOf = (u: UserRecord) => u.email || u.phone;
 export const staffOf = (users: UserRecord[], c: UserRecord) => users.filter((u) => u.ownerEmail === keyOf(c));
 export const daysLeft = (end = today()) => Math.round((Date.parse(end) - Date.parse(today())) / 86400000);

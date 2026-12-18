@@ -22,7 +22,7 @@ export default function PaymentsPage({ records, businessId, locations, createdBy
   const balanceOf = (p: Row) => (received ? p.receivable : p.payable);
   const due = parties.filter((p) => p.receivable);
   const history = (records.Payments || [])
-    .filter((p) => p.businessId === businessId && (!p.location || locations.includes(p.location)))
+    .filter((p) => p.kind !== 'credit' && p.businessId === businessId && (!p.location || locations.includes(p.location)))
     .sort((a, b) => String(b.date).localeCompare(String(a.date)));
   const set = (key: string) => (e: { target: { value: string } }) => setForm({ ...form, [key]: e.target.value });
 
@@ -91,7 +91,7 @@ export default function PaymentsPage({ records, businessId, locations, createdBy
               <thead><tr><th>Date</th><th>Party</th><th>Type</th><th>Mode</th><th>Amount</th><th>Location</th><th>By</th><th></th></tr></thead>
               <tbody>
                 {history.map((p) => (
-                  <tr key={p.id}><td>{p.date}</td><td>{p.partyName}</td><td>{p.kind === 'received' ? 'Received' : 'Paid'}</td><td>{p.mode}</td><td>{money(p.amount)}</td><td>{p.location}</td><td>{p.createdBy}</td>
+                  <tr key={p.id}><td>{p.date}</td><td>{p.partyName}</td><td>{p.kind === 'received' ? 'Received' : p.kind === 'credit' ? 'Credit note' : 'Paid'}</td><td>{p.mode}</td><td>{money(p.amount)}</td><td>{p.location}</td><td>{p.createdBy}</td>
                     <td>{canDelete && <button className="danger-link" onClick={() => remove(p)}>Delete</button>}</td></tr>
                 ))}
                 {!history.length && <tr><td colSpan={8} className="empty-table">No payments yet.</td></tr>}

@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from 'react';
 import { Truck, ShieldCheck } from 'lucide-react';
 import type { RoleName } from '../rbac/rbac';
@@ -6,13 +5,9 @@ import {
   authenticate,
   hashPassword,
   hasSuperAdmin,
+  phoneKey,
   type UserRecord,
 } from '../auth/auth';
-import {
-  PORTALS,
-  portal,
-  portalOf,
-} from '../auth/portal';
 
 const STAGES = [
   'Order confirmed',
@@ -60,15 +55,15 @@ export default function Login({
 
     if (setup) {
       const cleanName = name.trim();
-      const cleanEmail = login.trim().toLowerCase();
+      const cleanPhone = phoneKey(login);
 
       if (!cleanName) {
         setError('Please enter your full name.');
         return;
       }
 
-      if (!cleanEmail || !cleanEmail.includes('@')) {
-        setError('Please enter a valid email address.');
+      if (cleanPhone.length !== 10) {
+        setError('Please enter a valid 10 digit mobile number.');
         return;
       }
 
@@ -83,8 +78,8 @@ export default function Login({
         const user: UserRecord = {
           id: 1,
           name: cleanName,
-          email: cleanEmail,
-          phone: '',
+          email: '',
+          phone: cleanPhone,
           role: 'Super Admin',
           status: 'Active',
           passwordHash: await hashPassword(password),
@@ -100,8 +95,8 @@ export default function Login({
       return;
     }
 
-    if (!login.trim() || !password) {
-      setError('Enter your login ID and password.');
+    if (phoneKey(login).length !== 10 || !password) {
+      setError('Enter your 10 digit mobile number and password.');
       return;
     }
 
@@ -120,18 +115,8 @@ export default function Login({
         return;
       }
 
+      // The account decides the workspace, so nobody has to pick a role
       const found = result.user;
-      const userPortal = portalOf(found.role);
-
-      if (portal && userPortal !== portal) {
-        setError(
-          `This is the ${PORTALS[portal]} sign-in page. ` +
-          `Please open /${userPortal} to sign in to your account.`
-        );
-
-        setBusy(false);
-        return;
-      }
 
       onLogin(
         found.role as RoleName,
@@ -143,11 +128,7 @@ export default function Login({
     }
   };
 
-  const heading = setup
-    ? 'Create Super Admin'
-    : portal
-      ? `${PORTALS[portal]} Sign In`
-      : 'Al-Qaswaa ERP Sign In';
+  const heading = setup ? 'Create Super Admin' : 'Al-Qaswaa ERP Sign In';
 
   return (
     <div className="lg">
@@ -187,9 +168,7 @@ export default function Login({
           <p className="login-description">
             {setup
               ? 'Create the primary account to configure and manage your ERP.'
-              : portal
-                ? `Sign in to the ${PORTALS[portal]} workspace using your assigned account.`
-                : 'Sign in using the account created by your administrator.'}
+              : 'Sign in with your mobile number and password.'}
           </p>
 
           {setup && (
@@ -208,21 +187,19 @@ export default function Login({
           )}
 
           <label>
-            {setup ? 'Email address' : 'Email or mobile number'}
+            Mobile number
 
             <input
-              type={setup ? 'email' : 'text'}
+              type="tel"
+              inputMode="numeric"
               required
+              autoFocus={!setup}
               autoComplete="username"
               value={login}
               onChange={(event) =>
-                setLogin(event.target.value)
+                setLogin(event.target.value.replace(/\D/g, '').slice(0, 10))
               }
-              placeholder={
-                setup
-                  ? 'Enter email address'
-                  : 'Enter email or mobile number'
-              }
+              placeholder="Enter 10 digit mobile number"
             />
           </label>
 
@@ -273,7 +250,7 @@ export default function Login({
           <small>
             {setup
               ? 'Initial Super Admin setup is available only once.'
-              : 'Ask your Administrator to create or activate your account.'}
+              : 'Ask your Business Owner to create or activate your account.'}
           </small>
         </form>
       </div>

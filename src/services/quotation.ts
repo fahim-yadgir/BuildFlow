@@ -22,7 +22,8 @@ export function convertQuote(quote: Row[], stock: Row[], bills: Row[], customers
   const invoiceNo = `SO-${Date.now()}`;
   const lines = quote.map((l, i) => ({
     ...l, id: `${invoiceNo}-${i + 1}`, order: invoiceNo, orderId: invoiceNo, quotationNo: l.order,
-    date: new Date().toISOString().slice(0, 10), status: 'Approved', stockApplied: false,
+    date: new Date().toISOString().slice(0, 10), dueDate: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10), status: 'Approved', stockApplied: false,
+    ...(i === 0 ? { receivedAmount: 0 } : {}),
   }));
   const result = applyBills(stock, bills, [...bills, ...lines]);
   return { invoiceNo, stock: result.stock, bills: result.bills };

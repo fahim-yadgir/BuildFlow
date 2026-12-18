@@ -8,7 +8,6 @@ export type Action =
   | 'create'
   | 'edit'
   | 'delete'
-  | 'approve'
   | 'export';
 
 const CODE: Record<Action, string> = {
@@ -16,11 +15,19 @@ const CODE: Record<Action, string> = {
   create: 'c',
   edit: 'e',
   delete: 'd',
-  approve: 'a',
   export: 'x',
 };
 
 const items = navGroups.flatMap((group) => group.items);
+
+export const isOwnerRole = (role: string | undefined): boolean =>
+  role === 'Owner' || role === 'Administrator' || role === 'Owner / Management';
+
+export const normalizeRole = (role: string | undefined): RoleName => {
+  if (role === 'Super Admin') return 'Super Admin';
+  if (isOwnerRole(role)) return 'Owner';
+  return 'Staff';
+};
 
 type CurrentUser = {
   name: string;
@@ -30,13 +37,13 @@ type CurrentUser = {
   permissions?: Record<string, string>;
   locations?: string[];
   businessId?: string | number;
+  department?: string;
+  ownRecordsOnly?: boolean;
 };
 
 let current: CurrentUser | null = null;
 
-export const setCurrentUser = (
-  user: CurrentUser | null
-) => {
+export const setCurrentUser = (user: CurrentUser | null) => {
   current = user;
 };
 
@@ -46,47 +53,36 @@ export const clearCurrentUser = () => {
   current = null;
 };
 
-export const getRoleTemplate = (
-  role: RoleName
-): Record<string, string> => {
-  const policy = policies[role] ?? policies['Reports Viewer'];
-
+export const getRoleTemplate = (role: string): Record<string, string> => {
+  const normalized = normalizeRole(role);
+  const policy = policies[normalized] ?? policies.Staff;
   return {
     ...(policy.modules as unknown as Record<string, string>),
   };
 };
 
-const modulesOf = (
-  role: RoleName
-): Record<string, string> => {
-  if (role === 'Administrator') {
-    return { '*': 'vcedax' };
+const modulesOf = (role: string): Record<string, string> => {
+  const normalized = normalizeRole(role);
+  if (normalized === 'Owner') {
+    return { '*': 'vcedx' };
   }
 
-  if (
-    current &&
-    current.role === role &&
-    current.permissions
-  ) {
+  if (current && normalizeRole(current.role) === normalized && current.permissions) {
     return current.permissions;
   }
 
-  return getRoleTemplate(role);
+  return getRoleTemplate(normalized);
 };
 
 export function canPerformAction(
-  role: RoleName,
+  role: string,
   action: Action,
   module?: string
 ): boolean {
-  if (role === 'Administrator') return true;
+  const normalized = normalizeRole(role);
+  if (normalized === 'Owner' || normalized === 'Super Admin') return true;
 
-  if (role === 'Super Admin') {
-    return true;
-  }
-
-  const modules = modulesOf(role);
-
+  const modules = modulesOf(normalized);
   const flags = module
     ? modules['*'] ?? modules[module] ?? ''
     : Object.values(modules).join('');
@@ -94,132 +90,76 @@ export function canPerformAction(
   return flags.includes(CODE[action]);
 }
 
-export function canAccessRoute(
-  role: RoleName,
-  path: string
-): boolean {
-  if (role === 'Administrator') return true;
+export function canAccessRoute(role: string, path: string): boolean {
+  const normalized = normalizeRole(role);
+  if (normalized === 'Owner') return true;
 
-  if (
-    path === '/' ||
-    path === '/profile' ||
-    path === '/settings'
-  ) {
+  if (path === '/' || path === '/profile' || path === '/settings') {
     return true;
   }
 
-  const item = items.find(
-    (navigationItem) => navigationItem[1] === path
-  );
-
+  const item = items.find((navigationItem) => navigationItem[1] === path);
   if (!item) return false;
 
-  return canPerformAction(role, 'view', item[0]);
+  // Quotation / Estimate shares Sales Orders permission unless configured separately
+  if (item[0] === 'Quotation / Estimate') {
+    return (
+      canPerformAction(normalized, 'view', 'Quotation / Estimate') ||
+      canPerformAction(normalized, 'view', 'Sales Orders')
+    );
+  }
+
+  return canPerformAction(normalized, 'view', item[0]);
 }
 
-export const PARTNER_TYPES: Partial<
-  Record<RoleName, string[]>
-> = {
-  'Sales Staff': [
-    'Retailer',
-    'Wholesaler',
-    'Contractor',
-    'Architect',
-    'Broker',
-  ],
+export function getRolePolicy(role: string) {
+  const normalized = normalizeRole(role);
+  const policy = policies[normalized] ?? policies.Staff;
+  const owner = normalized === 'Owner';
 
-  'Purchase Staff': ['Retailer', 'Wholesaler', 'Contractor', 'Architect', 'Broker'],
-
-  'Transport Staff': ['Transporter'],
-};
-
-export function getRolePolicy(role: RoleName) {
-  const policy =
-    policies[role] ?? policies['Reports Viewer'];
-
-  const admin =
-    role === 'Administrator' ||
-    role === 'Owner / Management';
-
-  const sales = role === 'Sales Staff';
-  const driver = role === 'Driver';
+  const dataScope = owner
+    ? 'all'
+    : current?.ownRecordsOnly
+      ? 'own'
+      : 'location';
 
   return {
-    role,
-
+    role: normalized,
     employeeId:
-      current?.role === role
-        ? `EMP-U${current.id}`
+      current && normalizeRole(current.role) === normalized
+        ? `${owner ? 'OWN' : 'STF'}-${current.id}`
         : policy.id,
-
     employeeName:
-      current?.role === role
+      current && normalizeRole(current.role) === normalized
         ? current.name
         : policy.name,
-
     email:
-      current?.role === role
+      current && normalizeRole(current.role) === normalized
         ? current.email
         : policy.email,
-
-    department: policy.dept,
-    dataScope: policy.scope,
-
-    allowedRoutes:
-      role === 'Administrator'
-        ? ['*']
-        : items
-            .map((item) => item[1])
-            .filter((route) => canAccessRoute(role, route)),
-
+    department: owner ? 'Owner / Management' : current?.department || 'Operations',
+    dataScope,
+    allowedRoutes: owner
+      ? ['*']
+      : items.map((item) => item[1]).filter((route) => canAccessRoute(normalized, route)),
     actions: Object.fromEntries(
-      (
-        [
-          'create',
-          'edit',
-          'delete',
-          'approve',
-          'export',
-        ] as Action[]
-      ).map((action) => [
+      (['create', 'edit', 'delete', 'export'] as Action[]).map((action) => [
         action,
-        canPerformAction(role, action),
+        canPerformAction(normalized, action),
       ])
     ),
-
     dashboard: {
-      totalSales: admin
+      totalSales: owner ? 'all' : canPerformAction(normalized, 'view', 'Sales Orders') ? (dataScope === 'own' ? 'own' : 'all') : 'none',
+      totalPurchases: owner || canPerformAction(normalized, 'view', 'Procurement'),
+      completeInventory: owner || canPerformAction(normalized, 'view', 'Products') || canPerformAction(normalized, 'view', 'Inventory'),
+      assignedOrders: owner ? 'all' : canPerformAction(normalized, 'view', 'Sales Orders') ? (dataScope === 'own' ? 'own' : 'all') : 'none',
+      employeeActivities: owner ? 'all' : 'own',
+      deliveryTracking: owner
         ? 'all'
-        : sales
-          ? 'own'
+        : canPerformAction(normalized, 'view', 'Dispatch Tracking') || canPerformAction(normalized, 'view', 'Delivery Scheduling')
+          ? (dataScope === 'own' ? 'assigned' : 'all')
           : 'none',
-
-      totalPurchases:
-        admin || role === 'Purchase Staff',
-
-      completeInventory:
-        admin || role === 'Inventory Staff',
-
-      assignedOrders: admin
-        ? 'all'
-        : sales
-          ? 'own'
-          : 'none',
-
-      employeeActivities: admin
-        ? 'all'
-        : 'own',
-
-      deliveryTracking:
-        admin || role === 'Dispatch Manager'
-          ? 'all'
-          : driver
-            ? 'assigned'
-            : sales
-              ? 'relevant'
-              : 'none',
-
-      financialReports: admin,
+      financialReports: owner || canPerformAction(normalized, 'view', 'Reports & Analytics'),
     },
   };
 }

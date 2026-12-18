@@ -11,14 +11,17 @@ export function withBalances(records: Record<string, Row[]>, businessId: unknown
   const payments = mine('Payments');
   return mine('Business Partners').map((party): Row => {
     const paid = (kind: string) => total(payments.filter((p) => p.kind === kind && String(p.partyId) === String(party.id)), 'amount');
+    const noteSum = total(mine('Credit Notes').filter((n) => String(n.partyId) === String(party.id)), 'amount');
     const sold = bills.filter((b) => (b.partnerId !== undefined ? String(b.partnerId) === String(party.id) : b.retailer === party.name));
     // The stored "outstanding" is the opening balance from before using this software
     // Suppliers have no outstanding or opening balance
     const supplierOnly = party.partyType === 'Supplier';
     const bought = purchases.filter((p) => p.supplier === party.name);
-    const receivable = total([{ total: supplierOnly ? 0 : party.outstanding }, ...sold, { total: -paid('received') }]);
-    const payable = total([...bought, { total: -paid('paid') }]);
-    return { ...party, receivable, payable, purchaseTotal: total(bought), paidTotal: paid('paid') };
+    // A credit note (short delivery) reduces what the customer owes. Freight is owed to the transporter
+    const receivable = total([{ total: supplierOnly ? 0 : party.outstanding }, ...sold, { total: -paid('received') }, { total: -noteSum }]);
+    const freight = mine('Transportation').filter((t) => t.status !== 'Cancelled' && t.transporter === party.name);
+    const payable = total([...bought, ...freight.map((t) => ({ total: t.freight })), { total: -paid('paid') }]);
+    return { ...party, receivable, payable, purchaseTotal: total([...bought, ...freight.map((t) => ({ total: t.freight }))]), paidTotal: paid('paid') };
   });
 }
 

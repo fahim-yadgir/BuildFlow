@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import './billing.css';
 
 type Row = Record<string, any>;
 type Props = {
@@ -7,6 +8,7 @@ type Props = {
   mine: string[];
   all: string[];
   canCreate: boolean;
+  createdBy: string;
   notify: (m: string) => void;
   onTransfer: (inventory: Row[], entry: Row) => void;
 };
@@ -15,8 +17,14 @@ const keyOf = (r: Row) => `${String(r.product ?? '').trim().toLowerCase()}|${Str
 const round = (n: number) => Math.round(n * 1000) / 1000;
 const statusFor = (n: number) => (n > 0 ? 'In Stock' : 'Out of Stock');
 
-export default function StockTransfer({ inventory, history, mine, all, canCreate, notify, onTransfer }: Props) {
+export default function StockTransfer({ inventory, history, mine, all, canCreate, createdBy, notify, onTransfer }: Props) {
+  const [adding, setAdding] = useState(false);
   const [form, setForm] = useState({ from: '', to: '', item: '', quantity: '' });
+  const [search, setSearch] = useState('');
+  const [place, setPlace] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+
   const items = [...new Map(inventory.filter((r) => mine.includes(r.location)).map((r) => [keyOf(r), r])).entries()];
   const stockAt = (location: string, item: string) =>
     round(inventory.filter((r) => r.location === location && keyOf(r) === item).reduce((n, r) => n + (Number(r.quantity) || 0), 0));
@@ -44,49 +52,74 @@ export default function StockTransfer({ inventory, history, mine, all, canCreate
     } else {
       next.push({ ...source, id: Date.now(), location: form.to, quantity, status: statusFor(quantity) });
     }
-    onTransfer(next, { id: Date.now(), date: new Date().toLocaleDateString('en-CA'), from: form.from, to: form.to, product: source.product, unit: source.unit, quantity });
-    setForm({ ...form, quantity: '' });
+    onTransfer(next, { id: Date.now(), date: new Date().toLocaleDateString('en-CA'), from: form.from, to: form.to, product: source.product, unit: source.unit, quantity, createdBy });
+    setForm({ from: '', to: '', item: '', quantity: '' });
+    setAdding(false);
     notify('Stock transfer added successfully');
   };
 
   const select = (key: 'from' | 'to' | 'item', label: string, options: [string, string][]) => (
-    <label>{label}
+    <div className="form-field"><label>{label} *</label>
       <select required value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })}>
         <option value="">Choose...</option>
         {options.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
       </select>
-    </label>
+    </div>
   );
   const asOptions = (list: string[]): [string, string][] => list.map((l) => [l, l]);
-  const shown = history.filter((h) => mine.includes(h.from) || mine.includes(h.to)).reverse();
+
+  const shown = history
+    .filter((h) => mine.includes(h.from) || mine.includes(h.to))
+    .filter((h) => (!place || h.from === place || h.to === place)
+      && (!fromDate || String(h.date) >= fromDate) && (!toDate || String(h.date) <= toDate)
+      && `${h.product} ${h.from} ${h.to}`.toLowerCase().includes(search.toLowerCase()))
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)) || Number(b.id) - Number(a.id));
 
   return (
-    <>
-      <h2>Stock Transfers</h2>
-      {canCreate && (
-        <form className="sa-card sa-form" onSubmit={submit}>
-          {select('from', 'From', asOptions(mine))}
-          {select('to', 'To', asOptions(all.filter((l) => l !== form.from)))}
-          {select('item', 'Product', items.map(([key, r]) => [key, `${r.product} (${r.unit})`]))}
-          <label>Quantity{form.from && form.item ? ` (available: ${available})` : ''}
-            <input type="number" required min="0.001" step="any" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} />
-          </label>
-          <button type="submit" className="primary-btn">Transfer stock</button>
+    <div className="billing-page">
+      <div className="billing-heading">
+        <div><span className="billing-eyebrow">INVENTORY</span><h1>{adding ? 'Transfer Stock' : 'Stock Transfers'}</h1></div>
+        {adding
+          ? <button className="btn btn-light" onClick={() => setAdding(false)}>Back to list</button>
+          : <button className="btn btn-primary" disabled={!canCreate} onClick={() => setAdding(true)}>+ Transfer Stock</button>}
+      </div>
+
+      {adding ? (
+        <form className="billing-section" onSubmit={submit}>
+          <div className="billing-form-grid">
+            {select('from', 'From', asOptions(mine))}
+            {select('to', 'To', asOptions(all.filter((l) => l !== form.from)))}
+            {select('item', 'Product', items.map(([key, r]) => [key, `${r.product} (${r.unit})`]))}
+            <div className="form-field"><label>Quantity * {form.from && form.item ? `(available: ${available})` : ''}</label>
+              <input type="number" required min="0.001" step="any" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} />
+            </div>
+          </div>
+          {!items.length && <p className="empty-table">No stock yet. Add stock on the Inventory page first.</p>}
+          <button type="submit" className="btn btn-primary save-order-btn">Transfer Stock</button>
         </form>
+      ) : (
+        <section className="billing-section">
+          <div className="invoice-list-toolbar">
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search item or location" />
+            <select value={place} onChange={(e) => setPlace(e.target.value)}>
+              <option value="">All locations</option>
+              {mine.map((l) => <option key={l}>{l}</option>)}
+            </select>
+            <input type="date" aria-label="From date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+            <input type="date" aria-label="To date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
+            <span>{shown.length} transfers</span>
+          </div>
+          <div className="billing-table-wrap"><table className="billing-table">
+            <thead><tr><th>Date</th><th>Product</th><th>Quantity</th><th>From</th><th>To</th><th>By</th></tr></thead>
+            <tbody>
+              {shown.map((h) => (
+                <tr key={h.id}><td>{h.date}</td><td><strong>{h.product}</strong></td><td>{h.quantity} {h.unit}</td><td>{h.from}</td><td>{h.to}</td><td>{h.createdBy || '—'}</td></tr>
+              ))}
+              {!shown.length && <tr><td colSpan={6} className="empty-table">No transfers yet. Select Transfer Stock to start.</td></tr>}
+            </tbody>
+          </table></div>
+        </section>
       )}
-      <div className="sa-card stock-scroll">
-        <h3>Stock by location</h3>
-        {items.length === 0 ? <p>No stock yet. Add it in Inventory first.</p> : (
-          <table className="perm">
-            <thead><tr><th>Product</th>{mine.map((l) => <th key={l}>{l}</th>)}</tr></thead>
-            <tbody>{items.map(([key, r]) => <tr key={key}><td>{r.product} ({r.unit})</td>{mine.map((l) => <td key={l}>{stockAt(l, key)}</td>)}</tr>)}</tbody>
-          </table>
-        )}
-      </div>
-      <div className="sa-card stock-scroll">
-        <h3>Transfer history</h3>
-        {shown.length === 0 ? <p>No transfers yet.</p> : shown.map((h) => <p key={h.id}>{h.date}: {h.quantity} {h.unit} {h.product}, {h.from} to {h.to}</p>)}
-      </div>
-    </>
+    </div>
   );
 }

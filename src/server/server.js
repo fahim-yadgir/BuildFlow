@@ -51,7 +51,7 @@ const clean = (role, row) => Object.fromEntries(Object.entries(row).filter(([k])
 // Fields the client may never set; drivers may only report delivery progress
 const input = (req) => Object.fromEntries(Object.entries(req.body ?? {}).filter(([k, v]) =>
   req.role === 'Driver' ? ['status', 'delivered'].includes(k)
-    : !['id', ...OWNER.slice(0, 3)].includes(k) && !(k === 'status' && v === 'Approved')));
+    : !['id', ...OWNER.slice(0, 3)].includes(k)));
 const find = (req) => db[req.params.module].find((r) => r.id === Number(req.params.id) && mine(req.user, r));
 
 app.get('/api/:module', allow('v'), (req, res) =>
@@ -69,13 +69,6 @@ app.put('/api/:module/:id', allow('e'), (req, res) => {
   if (!row) return res.status(404).json({ error: 'Not found' });
   Object.assign(row, input(req));
   res.json(clean(req.role, row));
-});
-
-app.post('/api/:module/:id/approve', allow('a'), (req, res) => {
-  const row = find(req);
-  if (!row) return res.status(404).json({ error: 'Not found' });
-  row.status = 'Approved';
-  res.json(row);
 });
 
 app.delete('/api/:module/:id', allow('d'), (req, res) => {

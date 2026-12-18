@@ -2,15 +2,12 @@ import { useState, type FormEvent } from 'react';
 import PermissionGrid, { roleTemplate, type Permissions } from '../../components/PermissionGrid';
 import { hashPassword, phoneKey } from '../../auth/auth';
 import { limitReached } from '../superadmin/subscription';
-import { roles } from '../../data/mockData';
 import { LOCATION_MODULES, splitLocations } from '../../lib/schema';
 import './billing.css';
 
 type Row = Record<string, any>;
 type Records = Record<string, Row[]>;
 type Props = { kind: 'Shops' | 'Godowns'; records: Records; businessId: unknown; ownerEmail: string; createdBy: string; save: (next: Records) => void; notify: (message: string) => void };
-
-const staffRoles = roles.filter((r) => r !== 'Administrator');
 
 export default function LocationsPage({ kind, records, businessId, ownerEmail, createdBy, save, notify }: Props) {
   const single = kind.slice(0, -1);
@@ -26,10 +23,16 @@ export default function LocationsPage({ kind, records, businessId, ownerEmail, c
   const owner = users.find((u) => u.id === businessId) as any;
   const planLimit = owner ? limitReached(owner, kind, mine('Shops').length, mine('Godowns').length) : '';
 
-  const newPerson = () => {
-    const role = single === 'Shop' ? 'Sales Staff' : 'Inventory Staff';
-    return { id: 'new', name: '', phone: '', email: '', password: '', role, permissions: roleTemplate(role) };
-  };
+  const newPerson = () => ({
+    id: 'new',
+    name: '',
+    phone: '',
+    email: '',
+    password: '',
+    role: 'Staff',
+    permissions: roleTemplate('Staff'),
+    ownRecordsOnly: false,
+  });
   const pick = (id: string) => {
     const found = staff.find((u) => String(u.id) === id);
     setPerson(id === 'new' ? newPerson() : found ? { ...found, password: '', permissions: found.permissions ?? roleTemplate(String(found.role)) } : {});
@@ -41,6 +44,26 @@ export default function LocationsPage({ kind, records, businessId, ownerEmail, c
     setPerson(assigned ? { ...assigned, password: '', permissions: assigned.permissions ?? roleTemplate(String(assigned.role)) } : {});
   };
 
+  // Logo and signature are shrunk so that they fit in browser storage
+  const pickImage = (file: File | undefined, key: 'logo' | 'signature', width: number) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) return setError('Choose an image file.');
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, width / img.width);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height);
+        setForm((f) => (f ? { ...f, [key]: canvas.toDataURL('image/png') } : f));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!form) return;
@@ -48,6 +71,7 @@ export default function LocationsPage({ kind, records, businessId, ownerEmail, c
     if (!name) return setError('Name is required.');
     if (sites.some((s) => s.id !== form.id && String(s.name).toLowerCase() === name.toLowerCase())) return setError('This name already exists.');
     if (!form.id && planLimit) return setError(planLimit);
+    if (single === 'Shop' && form.gstNumber && !/^\d{2}[A-Z0-9]{13}$/.test(String(form.gstNumber).trim())) return setError('GSTIN must be 15 characters.');
 
     let account: Row | null = null;
     if (person.id) {
@@ -64,7 +88,7 @@ export default function LocationsPage({ kind, records, businessId, ownerEmail, c
       if (!passwordHash) return setError('Set a password for this login.');
       const { password, ...details } = person;
       const id = person.id === 'new' ? Math.max(0, ...users.map((u) => Number(u.id) || 0)) + 1 : person.id;
-      account = { ownerEmail, createdBy, status: 'Active', ...details, id, email, passwordHash };
+      account = { ownerEmail, createdBy, status: 'Active', ...details, role: 'Staff', id, email, passwordHash };
     }
 
     const siteId = form.id ?? Math.max(0, ...(records[kind] || []).map((s) => Number(s.id) || 0)) + 1;
@@ -79,9 +103,9 @@ export default function LocationsPage({ kind, records, businessId, ownerEmail, c
     LOCATION_MODULES.forEach((m) => {
       next[m] = (next[m] || []).map((r) => (r.businessId === businessId ? { ...r, location: rename(r.location) } : r));
     });
-    ['Quotation / Estimate', 'Stock Transfers'].forEach((m) => {
+    ['Quotation / Estimate', 'Stock Transfers', 'Stock Requests'].forEach((m) => {
       next[m] = (next[m] || []).map((r) => (r.businessId !== businessId ? r
-        : m === 'Stock Transfers' ? { ...r, from: rename(r.from), to: rename(r.to) } : { ...r, location: rename(r.location) }));
+        : m === 'Stock Transfers' || m === 'Stock Requests' ? { ...r, from: rename(r.from), to: rename(r.to) } : { ...r, location: rename(r.location) }));
     });
 
     // One person in charge of each location
@@ -138,6 +162,38 @@ export default function LocationsPage({ kind, records, businessId, ownerEmail, c
               <div className="form-field"><label>Status</label><select value={form.status} onChange={(e) => setSite('status')(e.target.value)}><option>Active</option><option>Inactive</option></select></div>
             </div>
           </section>
+          {single === 'Shop' && (
+            <section className="billing-section">
+              <h2>Details printed on quotation and bill</h2>
+              <div className="billing-form-grid">
+                {text('Shop / business name on bill', form.legalName, setSite('legalName'))}
+                {text('GSTIN', form.gstNumber, (v) => setSite('gstNumber')(v.toUpperCase()))}
+                {text('PAN', form.pan, (v) => setSite('pan')(v.toUpperCase()))}
+                {text('State', form.state, setSite('state'))}
+                {text('Pincode', form.pincode, setSite('pincode'))}
+                {text('Email', form.email, setSite('email'), 'email')}
+                <div className="form-field"><label>Logo</label>
+                  <input type="file" accept="image/*" onChange={(e) => pickImage(e.target.files?.[0], 'logo', 300)} />
+                  {form.logo && <div style={{ marginTop: 6 }}><img src={form.logo} alt="Logo" style={{ maxHeight: 56, maxWidth: 160 }} /> <button type="button" className="danger-link" onClick={() => setForm({ ...form, logo: '' })}>Remove</button></div>}
+                </div>
+              </div>
+              <div className="form-field" style={{ marginTop: 10 }}><label>Signature (image)</label>
+                <input type="file" accept="image/*" onChange={(e) => pickImage(e.target.files?.[0], 'signature', 240)} />
+                {form.signature && <div style={{ marginTop: 6 }}><img src={form.signature} alt="Signature" style={{ maxHeight: 48, maxWidth: 160 }} /> <button type="button" className="danger-link" onClick={() => setForm({ ...form, signature: '' })}>Remove</button></div>}
+              </div>
+              <h3 style={{ marginTop: 14 }}>Bank details</h3>
+              <div className="billing-form-grid">
+                {text('Account holder name', form.bankHolder, setSite('bankHolder'))}
+                {text('Bank and branch', form.bankName, setSite('bankName'))}
+                {text('Account number', form.bankAccount, setSite('bankAccount'))}
+                {text('IFSC code', form.bankIfsc, (v) => setSite('bankIfsc')(v.toUpperCase()))}
+              </div>
+              <div className="form-field" style={{ marginTop: 10 }}><label>Terms and conditions (one point on each line)</label>
+                <textarea rows={5} value={String(form.terms ?? '')} onChange={(e) => setSite('terms')(e.target.value)} />
+              </div>
+              <p>The address, city and phone above are printed too.</p>
+            </section>
+          )}
           <section className="billing-section">
             <h2>Person in charge and login</h2>
             <div className="billing-form-grid">
@@ -153,14 +209,17 @@ export default function LocationsPage({ kind, records, businessId, ownerEmail, c
                 {text('Mobile (login)', person.phone, setWho('phone'), 'tel')}
                 {text('Email (login)', person.email, setWho('email'), 'email')}
                 {text(person.id === 'new' ? 'Password *' : 'New password (optional)', person.password, setWho('password'), 'password')}
-                <div className="form-field"><label>Role</label>
-                  <select value={person.role} onChange={(e) => setPerson({ ...person, role: e.target.value, permissions: roleTemplate(e.target.value) })}>
-                    {staffRoles.map((r) => <option key={r}>{r}</option>)}
-                  </select>
-                </div>
+                <div className="form-field"><label>Access level</label><input readOnly value="Staff" /></div>
               </>}
             </div>
-            {person.id && <PermissionGrid value={person.permissions} onChange={(permissions: Permissions) => setPerson({ ...person, permissions })} />}
+            {person.id && (
+              <PermissionGrid
+                value={person.permissions}
+                onChange={(permissions: Permissions) => setPerson({ ...person, permissions })}
+                ownRecordsOnly={Boolean(person.ownRecordsOnly)}
+                onOwnRecordsOnlyChange={(ownRecordsOnly) => setPerson({ ...person, ownRecordsOnly })}
+              />
+            )}
           </section>
           {error && <div className="billing-message error"><span>{error}</span></div>}
           <button type="submit" className="btn btn-primary save-order-btn">Save {single}</button>
