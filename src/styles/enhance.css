@@ -159,3 +159,10 @@ body:has([data-theme="dark"]) { background: #0a0f1c; }
   .sa-scrim { display: block; position: fixed; inset: 0; z-index: 35; background: #0f172a8c; }
   [data-theme="dark"] .sa-top { background: #101c36; }
 }
+/* Super Admin: keep the sidebar (and its Sign out button) in view while the page scrolls */
+@media (min-width: 801px) {
+  .sa aside { position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+}
+.sa-logout { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.sa-logout button { width: auto; display: inline-flex; align-items: center; gap: 8px; padding: 0 14px; height: 40px; }
+@media (max-width: 800px) { .sa-logout { display: none; } }

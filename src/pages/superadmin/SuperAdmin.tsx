@@ -27,14 +27,13 @@ function Clients({ users, me, save, say }: PageProps) {
     const email = String(f.email || '').trim().toLowerCase();
     const phone = phoneKey(f.phone);
     const others = users.filter((u) => u.id !== f.id);
-    if (!email && !phone) return say('Email or mobile number is required');
-    if (f.phone && phone.length !== 10) return say('Enter a valid 10 digit mobile number');
+    if (phone.length !== 10) return say('A valid 10 digit mobile number is required for sign in');
     if ((email && others.some((u) => u.email === email)) || (phone && others.some((u) => phoneKey(u.phone) === phone))) return say('This email or mobile is already registered');
     if (f.startDate && f.endDate && f.endDate < f.startDate) return say('A valid end date must be after the start date');
     if (f.password && f.password.length < 8) return say('A valid password needs 8 characters');
     const { password, amount: typed, mode, ...rest } = f;
     const row: UserRecord = {
-      ...rest, email, phone, role: 'Administrator', status: f.status || 'Active', plan: f.plan || 'Basic',
+      ...rest, email, phone, role: 'Owner', status: f.status || 'Active', plan: f.plan || 'Basic',
       id: old?.id ?? Date.now(),
       createdAt: old?.createdAt ?? new Date().toISOString().slice(0, 10),
       passwordHash: password ? await hashPassword(password) : old?.passwordHash,
@@ -55,7 +54,7 @@ function Clients({ users, me, save, say }: PageProps) {
     const next = old ? users.map((u) => (u.id === old.id ? row : u.ownerEmail === keyOf(old) ? { ...u, ownerEmail: keyOf(row) } : u)) : [...users, row];
     save(payment ? next.map((u) => (u.id === me.id ? { ...u, payments: [...paymentsOf(u), payment] } : u)) : next);
     setForm(null);
-    say(old ? `Client updated successfully${password ? '. Password changed' : ''}` : `Client added successfully. They sign in at /admin with ${email || phone}`);
+    say(old ? `Client updated successfully${password ? '. Password changed' : ''}` : `Client added successfully. They sign in with mobile number ${phone}`);
   };
 
   const remove = (c: UserRecord) => {
@@ -101,7 +100,7 @@ function Clients({ users, me, save, say }: PageProps) {
                   <input type={k === 'password' ? (showPw ? 'text' : 'password') : k === 'email' ? 'email' : 'text'} value={form[k] || ''}
                     autoComplete={k === 'password' ? 'new-password' : 'off'}
                     placeholder={k === 'password' && form.id ? 'Leave blank to keep the current password' : ''}
-                    required={k === 'businessName' || k === 'name' || (k === 'password' && !form.id)}
+                    required={k === 'businessName' || k === 'name' || k === 'phone' || (k === 'password' && !form.id)}
                     onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
                 </label>
               ))}
@@ -209,6 +208,9 @@ export default function SuperAdmin(props: Props) {
         <button onClick={props.logout}><LogOut size={18} />Sign out</button>
       </aside>
       <main>
+        <div className="sa-logout">
+          <button type="button" className="icon-btn" onClick={props.logout} title="Sign out"><LogOut size={17} />Sign out</button>
+        </div>
         <Routes>
           <Route path="/" element={<Dashboard {...page} />} />
           <Route path="/clients" element={<Clients {...page} />} />

@@ -1,4 +1,3 @@
-
 .billing-page {
   --bill-bg: #f3f2ee;
   --bill-card: #ffffff;
@@ -212,17 +211,6 @@
   font-size: 11px;
 }
 
-.referral-field {
-  max-width: 480px;
-  margin-top: 16px;
-}
-
-.referral-field small {
-  display: block;
-  margin-top: 6px;
-  color: var(--bill-muted);
-  font-size: 11px;
-}
 
 .product-entry-grid {
   display: grid;

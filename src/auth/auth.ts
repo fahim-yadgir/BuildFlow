@@ -1,5 +1,4 @@
-
-import type { RoleName } from '../rbac/rbac';
+import { isOwnerRole, normalizeRole, type RoleName } from '../rbac/rbac';
 
 export type UserRecord = {
   id: string | number;
@@ -14,6 +13,7 @@ export type UserRecord = {
   locations?: string | string[];
   permissions?: Record<string, string>;
   department?: string;
+  ownRecordsOnly?: boolean;
   endDate?: string;
   [key: string]: any;
 };
@@ -29,6 +29,7 @@ export type AuthenticatedUser = {
   locations: string[];
   permissions?: Record<string, string>;
   department?: string;
+  ownRecordsOnly?: boolean;
 };
 
 export const phoneKey = (value: unknown) =>
@@ -65,22 +66,22 @@ const clientBlocked = (
 ) => {
   if (
     !user.ownerEmail ||
-    user.role === 'Administrator' ||
+    isOwnerRole(user.role) ||
     user.role === 'Super Admin'
   ) {
     return false;
   }
 
-  return !users.some((admin) => {
-    const adminIdentifier = String(
-      admin.email || admin.phone || ''
+  return !users.some((owner) => {
+    const ownerIdentifier = String(
+      owner.email || owner.phone || ''
     ).toLowerCase();
 
     return (
-      admin.role === 'Administrator' &&
-      admin.status !== 'Inactive' &&
-      !isExpired(admin) &&
-      adminIdentifier === String(user.ownerEmail).toLowerCase()
+      isOwnerRole(owner.role) &&
+      owner.status !== 'Inactive' &&
+      !isExpired(owner) &&
+      ownerIdentifier === String(user.ownerEmail).toLowerCase()
     );
   });
 };
@@ -94,24 +95,14 @@ export async function authenticate(
   login: string,
   password: string
 ): Promise<LoginResult> {
-  const identifier = login.trim().toLowerCase();
-  const isEmail = identifier.includes('@');
+  // Everyone signs in with a 10 digit mobile number and a password
+  const enteredPhone = phoneKey(login);
 
-  const user = users.find((candidate) => {
-    if (isEmail) {
-      return (
-        String(candidate.email ?? '').toLowerCase() ===
-        identifier
-      );
-    }
-
-    const enteredPhone = phoneKey(identifier);
-
-    return (
+  const user = users.find(
+    (candidate) =>
       enteredPhone.length === 10 &&
       phoneKey(candidate.phone) === enteredPhone
-    );
-  });
+  );
 
   if (
     !user ||
@@ -119,14 +110,14 @@ export async function authenticate(
     user.passwordHash !== (await hashPassword(password))
   ) {
     return {
-      error: 'Incorrect email/mobile number or password.',
+      error: 'Incorrect mobile number or password.',
     };
   }
 
   if (user.status === 'Inactive') {
     return {
       error:
-        'This account is inactive. Please contact your administrator.',
+        'This account is inactive. Please contact your business owner.',
     };
   }
 
@@ -143,7 +134,7 @@ export async function authenticate(
     };
   }
 
-  return { user };
+  return { user: { ...user, role: normalizeRole(user.role) } };
 }
 
 function normalizeLocations(
@@ -181,11 +172,12 @@ export function findSession(
     name: user.name,
     email: String(user.email || user.phone || ''),
     phone: user.phone,
-    role: user.role as RoleName,
+    role: normalizeRole(user.role),
     businessId: user.businessId,
     ownerEmail: user.ownerEmail,
     locations: normalizeLocations(user.locations),
     permissions: user.permissions,
     department: user.department,
+    ownRecordsOnly: Boolean(user.ownRecordsOnly),
   };
 }

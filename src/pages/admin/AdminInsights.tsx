@@ -1,4 +1,6 @@
+import { isCustomer } from '../../services/parties';
 import { NavLink } from 'react-router-dom';
+import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { LucideIcon } from 'lucide-react';
 import '../../styles/dashboard.css';
 import {
@@ -10,6 +12,7 @@ import {
   CalendarDays,
   CheckCircle2,
   Clock3,
+  MapPin,
   Package,
   Plus,
   ShoppingCart,
@@ -29,6 +32,11 @@ const money = (value: number) =>
 const assigned = (user: Row) => String(user.locations || '').split(' | ').filter(Boolean);
 const text = (value: unknown, fallback = '—') => String(value ?? '').trim() || fallback;
 const isCancelled = (row: Row) => String(row.status || '').toLowerCase().includes('cancel');
+const PALETTE = ['#2454d5', '#168db5', '#16835d', '#c58a22', '#d04444', '#7a5af8', '#8792a2'];
+const axisTick = { fill: 'var(--color-text-secondary)', fontSize: 12 };
+const shortMoney = (n: number) =>
+  Math.abs(n) >= 1e7 ? `${(n / 1e7).toFixed(1)}Cr` : Math.abs(n) >= 1e5 ? `${(n / 1e5).toFixed(1)}L` : Math.abs(n) >= 1e3 ? `${(n / 1e3).toFixed(0)}k` : String(Math.round(n));
+const todayKey = () => new Date().toLocaleDateString('en-CA');
 const monthLabel = (date: Date) => date.toLocaleDateString('en-IN', { month: 'short' });
 
 function getLastSixMonths(bills: Row[]) {
@@ -102,13 +110,13 @@ export default function AdminInsights({ title, data, staff, business = '' }: Pro
   const bills = list('Sales Orders');
   const activeBills = bills.filter((bill) => !isCancelled(bill));
   const deliveries = list('Dispatch Tracking');
-  const customers = list('Business Partners').filter((partner) =>
-    !['Supplier', 'Transporter'].includes(String(partner.type || ''))
-  );
+  const customers = list('Business Partners').filter(isCustomer);
   const shops = list('Shops');
   const godowns = list('Godowns');
   const expenses = list('Expenses');
   const procurement = list('Procurement');
+  const visits = list('Retailer Visits');
+  const creditNotes = list('Credit Notes');
   const outstanding = sum(customers, 'outstanding');
   const stockValue = stock.reduce(
     (total, item) => total + (Number(item.quantity) || 0) * (Number(item.price) || 0),
@@ -129,7 +137,7 @@ export default function AdminInsights({ title, data, staff, business = '' }: Pro
   );
   const months = getLastSixMonths(activeBills);
   const maxMonth = Math.max(...months.map((month) => month.value), 1);
-  const totalSales = sum(activeBills, 'total');
+  const totalSales = sum(activeBills, 'total') - sum(list('Credit Notes'), 'amount');
   const latestBills = [...bills]
     .sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime())
     .slice(0, 6);
@@ -141,6 +149,38 @@ export default function AdminInsights({ title, data, staff, business = '' }: Pro
     }, {}),
   ).sort((a, b) => b[1] - a[1]);
   const maxCategory = Math.max(...categoryCounts.map(([, count]) => count), 1);
+
+  // Per shop / godown figures for the dashboard cards and chart
+  const today = todayKey();
+  const places = [
+    ...shops.map((place) => ({ kind: 'Shop', name: `Shop: ${place.name}`, label: text(place.name) })),
+    ...godowns.map((place) => ({ kind: 'Godown', name: `Godown: ${place.name}`, label: text(place.name) })),
+  ];
+  const placeStats = places.map((place) => {
+    const at = (row: Row) => row.location === place.name;
+    const sold = activeBills.filter(at);
+    const net = sum(sold, 'total') - sum(creditNotes.filter(at), 'amount');
+    return {
+      ...place,
+      orders: new Set(sold.map((bill) => bill.order || bill.id)).size,
+      sales: net,
+      purchases: sum(procurement.filter((row) => at(row) && !isCancelled(row)), 'total') || sum(procurement.filter((row) => at(row) && !isCancelled(row)), 'amount'),
+      expenses: sum(expenses.filter(at), 'amount'),
+      stock: stock.filter(at).reduce((total, item) => total + (Number(item.quantity) || 0) * (Number(item.price) || 0), 0),
+      pending: pendingDeliveries.filter(at).length,
+    };
+  });
+  const shopChart = placeStats.filter((place) => place.kind === 'Shop').map((place) => ({ shop: place.label, Sales: place.sales, Purchases: place.purchases, Expenses: place.expenses }));
+  const expenseByCategory = Object.entries(
+    expenses.reduce<Record<string, number>>((result, row) => {
+      const key = text(row.category, 'Other');
+      result[key] = (result[key] || 0) + (Number(row.amount) || 0);
+      return result;
+    }, {}),
+  ).map(([name, value]) => ({ name, value })).filter((row) => row.value > 0).sort((a, b) => b.value - a.value);
+  const visitsToday = visits.filter((visit) => visit.date === today && visit.status !== 'Missed');
+  const visitsDue = visits.filter((visit) => visit.status === 'Planned' && visit.date && visit.date < today);
+  const chartTip = { formatter: (value: unknown) => money(Number(value)), contentStyle: { background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 8 } };
 
   const card = (key: string | number, heading: string, lines: string[]) => (
     <div className="sa-card" key={key}>
@@ -172,7 +212,7 @@ export default function AdminInsights({ title, data, staff, business = '' }: Pro
         </header>
 
         <section className="aq-metrics-grid" aria-label="Business summary">
-          <MetricCard label="Total sales" value={money(totalSales)} detail={`${activeBills.length} active sales orders`} icon={Wallet} tone="green" />
+          <MetricCard label="Total sales" value={money(totalSales)} detail={`${activeBills.length} active sales orders, after credit notes`} icon={Wallet} tone="green" />
           <MetricCard label="Sales orders" value={bills.length} detail={`${pendingBills.length} pending approval / payment`} icon={ShoppingCart} tone="ochre" />
           <MetricCard label="Inventory items" value={stock.length} detail={`${lowStock.length} low or out of stock`} icon={Boxes} tone={lowStock.length ? 'red' : 'blue'} />
           <MetricCard label="Pending deliveries" value={pendingDeliveries.length} detail={`${completedDeliveries.length} delivered`} icon={Truck} tone="blue" />
@@ -208,6 +248,59 @@ export default function AdminInsights({ title, data, staff, business = '' }: Pro
               <NavLink to="/inventory"><span className="aq-quick-icon"><Boxes size={18} /></span><span><b>Manage inventory</b><small>Review stock availability</small></span><ArrowUpRight size={16} /></NavLink>
               <NavLink to="/tracking"><span className="aq-quick-icon"><Truck size={18} /></span><span><b>Track deliveries</b><small>Review dispatch progress</small></span><ArrowUpRight size={16} /></NavLink>
             </div>
+          </article>
+        </section>
+
+        {placeStats.length > 0 && (
+          <section className="aq-panel">
+            <SectionHeading title="Shop-wise overview" subtitle="Net sales, stock and pending deliveries for each shop and godown" to="/reports" action="Full report" />
+            <div className="aq-shop-grid">
+              {placeStats.map((place) => (
+                <div className="aq-shop-card" key={place.name}>
+                  <div className="aq-shop-head"><b>{place.label}</b><span>{place.kind}</span></div>
+                  {place.kind === 'Shop' && <div><span>Net sales</span><strong>{money(place.sales)}</strong></div>}
+                  {place.kind === 'Shop' && <div><span>Orders</span><strong>{place.orders}</strong></div>}
+                  <div><span>Purchases</span><strong>{money(place.purchases)}</strong></div>
+                  <div><span>Expenses</span><strong>{money(place.expenses)}</strong></div>
+                  <div><span>Stock value</span><strong>{money(place.stock)}</strong></div>
+                  <div><span>Pending deliveries</span><strong>{place.pending}</strong></div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <section className="aq-dashboard-bottom-grid">
+          <article className="aq-panel">
+            <SectionHeading title="Shop-wise comparison" subtitle="Sales vs purchases vs expenses" />
+            {shopChart.some((row) => row.Sales || row.Purchases || row.Expenses) ? (
+              <ResponsiveContainer width="100%" height={260}>
+                <BarChart data={shopChart}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--color-border)" />
+                  <XAxis dataKey="shop" tick={axisTick} />
+                  <YAxis width={56} tick={axisTick} tickFormatter={shortMoney} />
+                  <Tooltip {...chartTip} cursor={{ fill: 'var(--color-primary-soft)' }} />
+                  <Legend formatter={(value) => <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>{value}</span>} />
+                  <Bar dataKey="Sales" fill={PALETTE[0]} radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="Purchases" fill={PALETTE[3]} radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="Expenses" fill={PALETTE[4]} radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            ) : <div className="aq-empty-state compact"><Building2 size={20} /><span>Shop-wise figures appear once orders and purchases are recorded.</span></div>}
+          </article>
+          <article className="aq-panel">
+            <SectionHeading title="Expenses by category" subtitle="Where operating money goes" to="/expenses" />
+            {expenseByCategory.length ? (
+              <ResponsiveContainer width="100%" height={260}>
+                <PieChart>
+                  <Pie data={expenseByCategory} dataKey="value" nameKey="name" innerRadius={55} outerRadius={90} paddingAngle={2}>
+                    {expenseByCategory.map((_, index) => <Cell key={index} fill={PALETTE[index % PALETTE.length]} />)}
+                  </Pie>
+                  <Tooltip {...chartTip} />
+                  <Legend formatter={(value) => <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>{value}</span>} />
+                </PieChart>
+              </ResponsiveContainer>
+            ) : <div className="aq-empty-state compact"><Wallet size={20} /><span>No expenses recorded yet.</span></div>}
           </article>
         </section>
 
@@ -273,7 +366,13 @@ export default function AdminInsights({ title, data, staff, business = '' }: Pro
                   <span><b>{pendingBills.length} sales order{pendingBills.length === 1 ? '' : 's'} pending</b><small>Check payment and order status</small></span><ArrowUpRight size={16} />
                 </NavLink>
               )}
-              {!lowStock.length && !pendingDeliveries.length && !pendingBills.length && (
+              {(visitsToday.length > 0 || visitsDue.length > 0) && (
+                <NavLink to="/visits" className="aq-alert-row info">
+                  <span className="aq-alert-icon"><MapPin size={18} /></span>
+                  <span><b>{visitsToday.length} retailer visit{visitsToday.length === 1 ? '' : 's'} today{visitsDue.length ? ` · ${visitsDue.length} overdue` : ''}</b><small>Review planned visits and follow-ups</small></span><ArrowUpRight size={16} />
+                </NavLink>
+              )}
+              {!lowStock.length && !pendingDeliveries.length && !pendingBills.length && !visitsToday.length && !visitsDue.length && (
                 <div className="aq-all-clear"><CheckCircle2 size={20} /><span><b>You're all caught up</b><small>No pending stock, delivery, or sales-order alerts.</small></span></div>
               )}
             </div>
@@ -291,6 +390,38 @@ export default function AdminInsights({ title, data, staff, business = '' }: Pro
         </section>
       </div>
     );
+  }
+
+  if (title === 'Retailer Visits') {
+    const dayMs = 86400000;
+    const lastVisit = new Map<string, string>();
+    visits.filter((visit) => visit.status === 'Completed').forEach((visit) => {
+      const name = String(visit.retailer || '');
+      if (!lastVisit.get(name) || String(visit.date) > String(lastVisit.get(name))) lastVisit.set(name, String(visit.date));
+    });
+    const neglected = customers
+      .filter((customer) => ['Retailer', 'Wholesaler', 'Contractor'].includes(String(customer.type || 'Retailer')))
+      .map((customer) => {
+        const last = lastVisit.get(String(customer.name));
+        return { name: String(customer.name), last, days: last ? Math.floor((Date.now() - new Date(last).getTime()) / dayMs) : Infinity };
+      })
+      .filter((row) => row.days > 30)
+      .sort((a, b) => b.days - a.days);
+    return <>
+      {stats([
+        ['Total visits', visits.length],
+        ['Today', visitsToday.length],
+        ['Planned', visits.filter((visit) => visit.status === 'Planned').length],
+        ['Completed', visits.filter((visit) => visit.status === 'Completed').length],
+        ['Overdue / missed', visitsDue.length + visits.filter((visit) => visit.status === 'Missed').length],
+      ])}
+      <div className="sa-card">
+        <h3>Not visited in 30+ days</h3>
+        {neglected.length === 0 ? <p>All retailers have a recent visit.</p> : neglected.slice(0, 8).map((row) => (
+          <p key={row.name}>{row.name} · {row.last ? `last visited ${new Date(row.last).toLocaleDateString('en-IN')} (${row.days} days ago)` : 'never visited'}</p>
+        ))}
+      </div>
+    </>;
   }
 
   if (title === 'Shops' || title === 'Godowns') {

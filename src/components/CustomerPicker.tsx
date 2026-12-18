@@ -290,7 +290,7 @@ export default function CustomerPicker({
             </li>
           ) : (
             <li className="cp-empty">
-              Customer not listed? Ask your administrator to register them.
+              Customer not listed? Ask your business owner to register them.
             </li>
           )}
         </ul>

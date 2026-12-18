@@ -92,3 +92,12 @@
 @media (max-width: 1100px) { .aq-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .aq-dashboard-main-grid, .aq-dashboard-bottom-grid { grid-template-columns: 1fr; } }
 @media (max-width: 600px) { .aq-dashboard { gap: 13px; } .aq-metrics-grid { grid-template-columns: 1fr 1fr; gap: 9px; } .aq-metric-card { padding: 13px; } .aq-metric-card > strong { font-size: 21px; } .aq-metric-card > small { font-size: 11px; } .aq-panel { padding: 14px; } .aq-dashboard-date { width: 100%; } .aq-bar-chart { gap: 5px; height: 160px; } .aq-bar-column b { font-size: 9px; } .aq-operation-stats { gap: 9px; } }
 @media (max-width: 360px) { .aq-metrics-grid { grid-template-columns: 1fr; } }
+
+.aq-shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin-top: 4px; }
+.aq-shop-card { border: 1px solid var(--color-border); border-radius: 12px; padding: 14px; display: grid; gap: 8px; background: var(--color-surface); }
+.aq-shop-card > div { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; }
+.aq-shop-card > div > span { color: var(--color-text-muted); }
+.aq-shop-card > div > strong { color: var(--color-text-primary); }
+.aq-shop-head { align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--color-border); }
+.aq-shop-head b { font-size: 15px; }
+.aq-shop-head span { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--color-primary-soft); color: var(--color-primary) !important; }
