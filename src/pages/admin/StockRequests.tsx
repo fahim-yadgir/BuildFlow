@@ -99,7 +99,7 @@ export default function StockRequests({ requests, inventory, mine, all, owner, c
   );
 
   return (
-    <div className="billing-page">
+    <div className="billing-page inv-scope">
       <div className="billing-heading">
         <div><span className="billing-eyebrow">INVENTORY</span><h1>{adding ? 'Request Stock' : 'Stock Requests'}</h1></div>
         {adding

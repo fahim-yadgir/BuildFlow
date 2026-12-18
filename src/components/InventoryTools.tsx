@@ -115,8 +115,8 @@ export default function InventoryTools({
     Number(bagKg) > 0 ? Math.round(((Number(mtValue) || 0) * 1000) / Number(bagKg) * 100) / 100 : 0;
 
   return (
-    <div style={{ marginBottom: 16 }}>
-      <div className="row-actions" style={{ flexWrap: 'wrap', marginBottom: panel === 'none' ? 0 : 12 }}>
+    <div className="inv-scope" style={{ marginBottom: 16 }}>
+      <div className="row-actions inv-tools" style={{ flexWrap: 'wrap', marginBottom: panel === 'none' ? 0 : 12 }}>
         {canEditStock && (
           <button
             type="button"
