@@ -45,7 +45,7 @@ import MyProfile from './pages/admin/MyProfile';
 import SuperAdmin from './pages/superadmin/SuperAdmin';
 import { findSession, type UserRecord } from './auth/auth';
 import { navGroups, initialRecords } from './data/mockData';
-
+import { seedThreeMonths } from './data/demoSeed';
 function migrateUsers(users: Row[]): Row[] {
   return users.map((u) => ({
     ...u,
@@ -558,7 +558,17 @@ function App() {
                   )}
                 </>
               ) : currentPath === '/settings' ? (
-                <SettingsPage dark={dark} setDark={setDark} role={role} setRole={setRole} notify={notify} />
+                <SettingsPage dark={dark} setDark={setDark} role={role} setRole={setRole} notify={notify}
+  onLoadDemo={() => {
+    if (!owner || !businessId) return notify('Log in as the business Owner to load demo data (Super Admin and Staff cannot).');
+    if (!window.confirm('Add 3 months of demo data to this business? Earlier demo data will be replaced.')) return;
+    try {
+      save(seedThreeMonths(records, businessId, String(signedIn?.email || signedIn?.phone || ''), String(signedIn?.name || 'Owner')));
+      notify('3 months of demo data loaded. Open Sales Orders, Payments or Reports.');
+    } catch (e) {
+      notify('Demo data could not be saved: ' + (e instanceof Error ? e.message : 'unknown error'));
+    }
+  }} />
               ) : currentPath === '/reports' || currentPath.startsWith('/reports/') ? (
                 <ReportPage
                   records={view}

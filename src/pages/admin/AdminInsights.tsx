@@ -1,3 +1,4 @@
+import { useState, type ReactNode } from 'react';
 import { isCustomer } from '../../services/parties';
 import { NavLink } from 'react-router-dom';
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
@@ -100,6 +101,19 @@ function SectionHeading({
     <div className="aq-section-heading">
       <div><h2>{title}</h2><p>{subtitle}</p></div>
       {to && <NavLink to={to}>{action}<ArrowRight size={14} /></NavLink>}
+    </div>
+  );
+}
+
+// A summary that stays closed until the person asks for it, so it does not push the table down
+function Collapsible({ label, children }: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div style={{ margin: '0 0 14px' }}>
+      <button type="button" className="secondary-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? 'Hide' : 'Show'} {label}
+      </button>
+      {open && <div style={{ marginTop: 12 }}>{children}</div>}
     </div>
   );
 }
@@ -415,12 +429,14 @@ export default function AdminInsights({ title, data, staff, business = '' }: Pro
         ['Completed', visits.filter((visit) => visit.status === 'Completed').length],
         ['Overdue / missed', visitsDue.length + visits.filter((visit) => visit.status === 'Missed').length],
       ])}
-      <div className="sa-card">
-        <h3>Not visited in 30+ days</h3>
-        {neglected.length === 0 ? <p>All retailers have a recent visit.</p> : neglected.slice(0, 8).map((row) => (
-          <p key={row.name}>{row.name} · {row.last ? `last visited ${new Date(row.last).toLocaleDateString('en-IN')} (${row.days} days ago)` : 'never visited'}</p>
-        ))}
-      </div>
+      <Collapsible label={`retailers not visited in 30+ days (${neglected.length})`}>
+        <div className="sa-card">
+          <h3>Not visited in 30+ days</h3>
+          {neglected.length === 0 ? <p>All retailers have a recent visit.</p> : neglected.slice(0, 8).map((row) => (
+            <p key={row.name}>{row.name} · {row.last ? `last visited ${new Date(row.last).toLocaleDateString('en-IN')} (${row.days} days ago)` : 'never visited'}</p>
+          ))}
+        </div>
+      </Collapsible>
     </>;
   }
 
@@ -440,13 +456,13 @@ export default function AdminInsights({ title, data, staff, business = '' }: Pro
   }
 
   if (title === 'User Management')
-    return grid(staff.map((user) => card(user.id, user.name, [
+    return <Collapsible label={`staff access summary (${staff.length})`}>{grid(staff.map((user) => card(user.id, user.name, [
       `${user.role} · ${user.email || user.phone} · ${user.status}`,
       `Works at: ${assigned(user).join(', ') || 'Not assigned'}`,
       ...Object.entries((user.permissions || {}) as Record<string, string>).map(
         ([module, flags]) => `${module}: ${[...flags].map((flag) => ({ v: 'View', c: 'Add', e: 'Edit', d: 'Delete' }[flag] || flag)).join(', ')}`,
       ),
-    ])));
+    ])))}</Collapsible>;
 
   if (title === 'Business Partners')
     return grid(list(title).map((customer) => {

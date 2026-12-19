@@ -1,4 +1,4 @@
-import { Sun, Moon, ShieldCheck } from 'lucide-react';
+import { Sun, Moon, ShieldCheck, Database } from 'lucide-react';
 import { type RoleName } from '../../rbac/rbac';
 
 export default function SettingsPage({
@@ -7,12 +7,14 @@ export default function SettingsPage({
   role,
   setRole,
   notify,
+  onLoadDemo,
 }: {
   dark: boolean;
   setDark: (b: boolean) => void;
   role: RoleName;
   setRole: (r: RoleName) => void;
   notify: (s: string) => void;
+  onLoadDemo: () => void;
 }) {
   return (
     <>
@@ -62,8 +64,18 @@ export default function SettingsPage({
           </p>
           <span className="status warning">Demo environment</span>
         </div>
+
+        <div className="panel setting-card">
+          <div className="setting-icon">
+            <Database />
+          </div>
+          <h3>Demo data</h3>
+          <p>Fill this business with 3 months of customers, invoices, payments, purchases, credit notes and expenses.</p>
+          <button type="button" className="primary-btn" onClick={onLoadDemo}>
+            Load 3 months demo data
+          </button>
+        </div>
       </div>
     </>
   );
 }
-
